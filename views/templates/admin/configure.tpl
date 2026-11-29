@@ -81,7 +81,7 @@
 
             {if $active_tab == 'ManualPayment'}
                 {if $live_mode == true}
-                    <div class="ssb-card"><div class="ssb-card-header"><div><h3>{l s='Manual Gateway Payment' mod='ssbhesabfa'}</h3><p>{l s='Register gateway payments and related income documents manually when needed.' mod='ssbhesabfa'}</p></div></div><div class="ssb-card-body ssb-form-box">{$ManualGatewayPayment}</div></div>
+                    <div class="ssb-card"><div class="ssb-card-header"><div><h3>{l s='Manual Gateway Payment' mod='ssbhesabfa'}</h3><p>{l s='Register gateway payments and their accounting documents manually using the selected payment method settings.' mod='ssbhesabfa'}</p></div></div><div class="ssb-card-body ssb-form-box">{$ManualGatewayPayment}</div></div>
                 {else}
                     <div class="ssb-card"><div class="ssb-card-body"><div class="alert alert-info">{l s='Manual gateway payment is disabled until the API connection is configured.' mod='ssbhesabfa'}</div></div></div>
                 {/if}

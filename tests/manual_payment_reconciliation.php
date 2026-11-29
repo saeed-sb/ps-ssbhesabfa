@@ -53,6 +53,7 @@ class ManualPaymentSubject {
     public function getHesabfaErrorMessage($r) { return isset($r->ErrorMessage) ? $r->ErrorMessage : ''; }
     public function renderTemplateText($s, $v) { return $s; }
     public function buildOperationKey($type, $parts) { return $type; }
+    public function getOperationByKey($k) { return $this->operations[$k] ?? false; }
     public function getCompletedOperation($k) { return isset($this->operations[$k]) && $this->operations[$k]['status'] === 'success' ? $this->operations[$k] : false; }
     public function startOperation($k, $type, $objectType, $id) { if (!$this->claim) { return false; } $this->operations[$k] = array('status' => 'pending'); return true; }
     public function finishOperation($k, $status, $message, $ref = null) { $this->operations[$k] = array('status' => $status, 'external_reference' => $ref); }

@@ -1117,13 +1117,14 @@ trait HesabfaPaymentTrait
         foreach ($this->getPaymentMethodsName() as $item) {
             $paymentConfigName = $item['id'];
 
-            if (Configuration::get($paymentConfigName . '_FEE_TYPE') !== 'percent') {
+            $receivable = $this->getQestyarReceivableFirstPayment($paymentConfigName) > 0;
+            if (!$receivable && Configuration::get($paymentConfigName . '_FEE_TYPE') !== 'percent') {
                 continue;
             }
 
             $bankCode = Configuration::get($paymentConfigName);
 
-            if ($bankCode === false || $bankCode === null || $bankCode === '' || (int) $bankCode <= 0) {
+            if (!$receivable && ($bankCode === false || $bankCode === null || $bankCode === '' || (int) $bankCode <= 0)) {
                 continue;
             }
 
@@ -1132,7 +1133,9 @@ trait HesabfaPaymentTrait
 
             $label = $item['name'] . ' - ' . $this->l('Fee percent') . ': ' . $feePercent . '%';
 
-            if ($customerChargePercent > 0) {
+            if ($receivable) {
+                $label .= ' - ' . $this->l('Gateway contact and fee expense');
+            } elseif ($customerChargePercent > 0) {
                 $label .= ' - ' . $this->l('Customer extra charge percent') . ': ' . $customerChargePercent . '%';
             }
 
@@ -1196,7 +1199,7 @@ trait HesabfaPaymentTrait
             );
         }
 
-        if ($manualPaidAmount <= 0) {
+        if (!is_finite($manualPaidAmount) || $manualPaidAmount <= 0) {
             return array(
                 'success' => false,
                 'message' => $this->l('Please enter a valid total gateway paid amount.'),
@@ -1208,6 +1211,19 @@ trait HesabfaPaymentTrait
                 'success' => false,
                 'message' => $this->l('Please enter a valid payment date.'),
             );
+        }
+
+        $receivable = $this->getQestyarReceivableFirstPayment($paymentConfigName) > 0;
+        if ($receivable && $transactionNumber === '') {
+            // A double submission without a gateway reference is still one payment.
+            $transactionNumber = 'Manual-' . $invoiceNumber . '-' . substr(hash('sha256',
+                $paymentConfigName . ':' . $paymentDate . ':' . sprintf('%.8F', $manualPaidAmount)), 0, 20);
+        }
+        $manualOperationKey = $this->buildOperationKey('manual_invoice_payment', array($invoiceNumber, $paymentConfigName, $transactionNumber));
+        $manualOperation = $transactionNumber === '' ? false : $this->getOperationByKey($manualOperationKey);
+        if ($receivable || !empty($manualOperation['payment_plan'])) {
+            return $this->processManualReceivablePayment($paymentConfigName, $invoiceNumber,
+                $manualPaidAmount, $transactionNumber, $paymentDate, $manualOperationKey, $manualOperation);
         }
 
         if (Configuration::get($paymentConfigName . '_FEE_TYPE') !== 'percent') {
@@ -1394,6 +1410,112 @@ trait HesabfaPaymentTrait
         );
     }
 
+    private function processManualReceivablePayment($configuration, $invoice, $manualAmount, $reference, $date, $key, $operation)
+    {
+        try {
+            if (!in_array($configuration, array_column($this->getPaymentMethodsName(), 'id'), true)) {
+                throw new RuntimeException('روش پرداخت انتخاب‌شده معتبر نیست.');
+            }
+            $amount = round(self::getPriceInHesabfaDefaultCurrency($manualAmount), 2);
+            if (!is_finite($amount) || $amount <= 0) {
+                throw new RuntimeException('مبلغ دریافت معتبر نیست.');
+            }
+            if ($operation) {
+                // Never reinterpret an earlier bank payment as a new contact receipt.
+                $plan = json_decode($operation['payment_plan'] ?? '', true);
+                if (!is_array($plan) || ($plan['mode'] ?? '') !== 'manual_receivable'
+                    || !isset($plan['invoice'], $plan['configuration'], $plan['amount'], $plan['fee'],
+                        $plan['date'], $plan['reference'], $plan['receivable'], $plan['contact_code'],
+                        $plan['expense'], $plan['currency'], $plan['project'], $plan['description'], $plan['fee_description'])
+                    || $plan['invoice'] !== $invoice || $plan['configuration'] !== $configuration
+                    || $plan['reference'] !== $reference || $plan['date'] !== $date
+                    || abs($plan['amount'] - $amount) > 0.01) {
+                    throw new RuntimeException('این تراکنش قبلاً با اطلاعات دیگری ثبت یا ارسال شده است. ابتدا دریافت قبلی را در حسابفا بررسی کنید.');
+                }
+            } else {
+                $contact = HesabfaFreightPerson::normalizeCode((string) Configuration::get($configuration . '_RECEIVABLE_CONTACT_CODE'));
+                $expense = trim((string) Configuration::get($configuration . '_EXPENSE_ACCOUNT_PATH'));
+                $fee = round($this->getPaymentTransactionFee($configuration, $amount), 2);
+                $currency = (new Currency(Configuration::get('SSBHESABFA_HESABFA_DEFAULT_CURRENCY')))->iso_code;
+                $plan = array(
+                    'mode' => 'manual_receivable', 'invoice' => $invoice, 'configuration' => $configuration,
+                    'receivable' => self::HESABFA_QESTYAR_RECEIVABLE_ACCOUNT_PATH, 'contact_code' => $contact,
+                    'expense' => $expense, 'amount' => $amount, 'fee' => $fee, 'date' => $date,
+                    'reference' => $reference, 'currency' => $currency,
+                    'project' => (string) Configuration::get('SSBHESABFA_INVOICE_PROJECT'),
+                    'description' => sprintf('دریافت بابت فاکتور %d، تراکنش %s', $invoice, $reference),
+                    'fee_description' => sprintf('کارمزد درگاه پرداخت بابت فاکتور %d، تراکنش %s', $invoice, $reference),
+                );
+            }
+            if (HesabfaFreightPerson::normalizeCode($plan['contact_code']) === '' || $plan['currency'] === ''
+                || !$this->isQestyarReceivableAccountPath($plan['receivable'])
+                || !is_finite((float) $plan['fee']) || $plan['fee'] < 0 || $plan['fee'] > $amount
+                || ($plan['fee'] > 0 && ($plan['expense'] === '' || $this->isQestyarReceivableAccountPath($plan['expense'])))) {
+                throw new RuntimeException('کد شخص درگاه، حساب هزینهٔ کارمزد یا مبلغ کارمزد در تنظیمات روش پرداخت معتبر نیست.');
+            }
+        } catch (Throwable $e) {
+            return array('success' => false, 'message' => $e->getMessage());
+        }
+
+        $breakdown = array(
+            'invoice_payment_amount' => $plan['amount'], 'transaction_fee' => 0,
+            'receivable_account_path' => $plan['receivable'], 'receivable_contact_code' => $plan['contact_code'],
+            'payment_date' => $plan['date'], 'currency' => $plan['currency'], 'project' => $plan['project'],
+            'expense_account_path' => $plan['expense'], 'expense_amount' => $plan['fee'],
+        );
+        $hesabfa = new HesabfaApi();
+        $verification = $this->verifyManualPaymentReceipt($hesabfa, $invoice, null, $reference, $breakdown, $operation ?: array());
+        if (in_array($verification['state'], array('error', 'conflict'), true)) {
+            return array('success' => false, 'message' => $verification['message']);
+        }
+        $completed = $this->getCompletedOperation($key);
+        if ($verification['state'] === 'exists' && !$completed) {
+            return array('success' => false, 'message' => 'دریافتی با این شمارهٔ تراکنش در حسابفا وجود دارد. برای جلوگیری از ثبت تکراری، ابتدا دریافت قبلی را بررسی کنید.');
+        }
+        if ($completed && $verification['state'] === 'missing') {
+            // A deleted credit receipt requires reconciliation with its fee document.
+            return array('success' => false, 'message' => 'دریافت قبلی در حسابفا پیدا نشد. پیش از ثبت مجدد، دریافت و سند کارمزد آن را بررسی کنید.');
+        }
+        if (!$completed) {
+            if (!$this->startOperation($key, 'manual_invoice_payment', 'Invoice', $invoice, $plan)) {
+                return array('success' => false, 'message' => $this->l('Financial operation is busy or requires reconciliation.'));
+            }
+            $response = $this->normalizeHesabfaResponse($hesabfa->invoiceSavePayment(
+                $invoice, array('accountPath' => $plan['receivable'], 'contactCode' => $plan['contact_code']),
+                $plan['date'], $plan['amount'], $plan['reference'], $plan['description'], 0, $plan['project']
+            ), 'manualReceivableSavePayment', 'Invoice', $invoice);
+            if (!$this->isHesabfaSuccess($response)) {
+                $message = 'ثبت دریافت انجام نشد: ' . $this->getHesabfaErrorMessage($response);
+                $this->finishOperation($key, 'failed', $message);
+                $this->addFollowUpIssue('manual_invoice_payment_failed', $message, 'Invoice', $invoice, $key, 'ERROR');
+                return array('success' => false, 'message' => $message);
+            }
+            $number = (int) ($response->Result->Number ?? 0);
+            if ($number <= 0) {
+                $message = 'پاسخ حسابفا شمارهٔ دریافت نداشت. پیش از تلاش مجدد، دریافت را در حسابفا بررسی کنید.';
+                $this->finishOperation($key, 'needs_attention', $message);
+                $this->addFollowUpIssue('manual_receipt_number_missing', $message, 'Invoice', $invoice, $key, 'ERROR');
+                return array('success' => false, 'message' => $message);
+            }
+            if (!$this->finishOperation($key, 'success', 'Manual gateway contact receipt registered.', 'receipt:' . $number)) {
+                return array('success' => false, 'message' => 'دریافت به حسابفا ارسال شد، اما ذخیرهٔ نتیجه کامل نشد. ابتدا دریافت را بررسی کنید.');
+            }
+        }
+        if ($plan['fee'] > 0) {
+            $type = 'manual_payment_fee_expense_document';
+            $feeKey = $this->buildOperationKey($type, array($invoice, $configuration, $reference));
+            $result = $this->registerPaymentFeeExpenseDocument($feeKey, $type, 'Invoice', $invoice,
+                null, $breakdown, $plan['date'], $plan['reference'], $plan['fee_description']);
+            if (!$result['success']) {
+                return array('success' => false, 'message' => 'دریافت ثبت شده است، اما سند هزینهٔ کارمزد نیاز به بررسی دارد: ' . $this->getHesabfaErrorMessage($result['response']));
+            }
+        }
+        self::addModuleLog('Manual gateway contact receipt and fee expense verified. Transaction: ' . $reference, 'INFO', null, 'Invoice', $invoice);
+        return array('success' => true, 'message' => $completed
+            ? 'دریافت و هزینهٔ کارمزد بررسی شد؛ دریافت تکراری ثبت نشد.'
+            : 'کل مبلغ در حساب شخص درگاه ثبت شد.' . ($plan['fee'] > 0 ? ' سند هزینهٔ کارمزد هم ثبت شد.' : ''));
+    }
+
     private function manualVerificationError($details = '')
     {
         return array('state' => 'error', 'message' => $this->l('Could not verify the previous manual payment in Hesabfa. Review the existing receipt before retrying after the connection is restored.') . ($details === '' ? '' : ' ' . $details));
@@ -1401,7 +1523,7 @@ trait HesabfaPaymentTrait
 
     private function manualVerificationConflict()
     {
-        return array('state' => 'conflict', 'message' => $this->l('This transaction already exists in Hesabfa with different payment details. No duplicate was created. Review the existing receipt and income document before correcting it.'));
+        return array('state' => 'conflict', 'message' => $this->l('This transaction already exists in Hesabfa with different payment details. No duplicate was created. Review the existing receipt and accounting documents before correcting it.'));
     }
 
     private function verifyManualPaymentReceipt($hesabfa, $invoiceNumber, $bankCode, $transactionNumber, array $breakdown, array $operation)
@@ -1431,8 +1553,18 @@ trait HesabfaPaymentTrait
                         continue;
                     }
                     $matchedReference = true;
-                    if ($found !== null || !isset($transaction['Bank']['Code'])
-                        || (int) $transaction['Bank']['Code'] !== (int) $bankCode
+                    $targetMatches = isset($transaction['Bank']['Code'])
+                        && (int) $transaction['Bank']['Code'] === (int) $bankCode;
+                    if (isset($breakdown['receivable_account_path'])) {
+                        $targetMatches = empty($transaction['Bank']) && empty($transaction['Cash']) && empty($transaction['PettyCash'])
+                            && ($storedReceipt <= 0 || (int) $receipt['Number'] === $storedReceipt)
+                            && preg_replace('/\s*:\s*/u', ':', trim((string) ($transaction['Account'] ?? '')))
+                                === preg_replace('/\s*:\s*/u', ':', trim($breakdown['receivable_account_path']))
+                            && $this->hasSameHesabfaContactCode($transaction['Contact']['Code'] ?? '', $breakdown['receivable_contact_code'])
+                            && substr((string) ($receipt['DateTime'] ?? ''), 0, 10) === $breakdown['payment_date']
+                            && (string) ($receipt['Currency'] ?? '') === $breakdown['currency'];
+                    }
+                    if ($found !== null || !$targetMatches
                         || abs((float) $transaction['Amount'] - $breakdown['invoice_payment_amount']) > 0.01
                         || abs((float) $transaction['TransactionFee'] - $breakdown['transaction_fee']) > 0.01) {
                         return $this->manualVerificationConflict();

@@ -973,20 +973,20 @@ trait HesabfaAdminUiTrait
         if (empty($paymentMethodOptions)) {
             $paymentMethodOptions[] = array(
                 'id_option' => '',
-                'name' => $this->l('No eligible payment method found. Please configure a payment method with Percent of payment amount fee type.'),
+                'name' => $this->l('No eligible payment method found. Configure a gateway contact or a bank payment with a percent fee.'),
             );
         }
 
         return array(
             'form' => array(
-                'description' => $this->l('Use this form to manually register a Hesabfa invoice payment when the customer paid an extra charge through a gateway.'),
+                'description' => $this->l('For gateway contact methods, the full paid amount is registered to the gateway contact and the gateway fee is recorded as an expense.'),
                 'input' => array(
                     array(
                         'type' => 'select',
                         'label' => $this->l('Payment Method'),
                         'name' => 'SSBHESABFA_MANUAL_PAYMENT_METHOD',
                         'required' => true,
-                        'desc' => $this->l('Only payment methods with Percent of payment amount fee type are shown.'),
+                        'desc' => $this->l('Each method uses its accounting mode from Payment Methods settings. Gateway contact methods do not require a bank account.'),
                         'options' => array(
                             'query' => $paymentMethodOptions,
                             'id' => 'id_option',
@@ -1021,7 +1021,7 @@ trait HesabfaAdminUiTrait
                         'type' => 'text',
                         'label' => $this->l('Transaction number'),
                         'name' => 'SSBHESABFA_MANUAL_TRANSACTION_NUMBER',
-                        'desc' => $this->l('Optional. Leave empty if there is no transaction number.'),
+                        'desc' => $this->l('Use the gateway transaction number. For gateway contact methods, an empty value generates a stable reference from the invoice, method, date and amount.'),
                     ),
                     array(
                         'col' => 4,
@@ -1032,7 +1032,7 @@ trait HesabfaAdminUiTrait
                     ),
                 ),
                 'submit' => array(
-                    'title' => $this->l('Submit payment and income document'),
+                    'title' => $this->l('Submit payment and accounting documents'),
                 ),
             ),
         );
