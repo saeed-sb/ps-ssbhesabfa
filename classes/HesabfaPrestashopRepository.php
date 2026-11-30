@@ -122,17 +122,27 @@ class HesabfaPrestashopRepository
     public static function getVerifiedCheckoutProvider($order, $payment)
     {
         $reference = pSQL((string) $payment->transaction_id);
+        $gatewayReference = "COALESCE(NULLIF(`tracking_code`, ''), `ref_num`)";
         $query = new DbQuery();
-        $query->select('DISTINCT `provider`');
+        $query->select('`provider`');
         $query->from('ssbph_transaction');
         $query->where('`id_shop` = ' . (int) $order->id_shop);
         $query->where('`id_cart` = ' . (int) $order->id_cart);
         // The confirmation hook can run before Payment Hub attaches the order.
         $query->where('(`id_order` IS NULL OR `id_order` = ' . (int) $order->id . ')');
-        $query->where('`flow_version` = 2 AND `verified_at` IS NOT NULL');
+        $query->where('`verified_at` IS NOT NULL');
+        $query->where("`status` IN ('verified', 'order_created', 'partially_refunded', 'refunded')");
+        $query->where('`id_customer` = ' . (int) $order->id_customer);
         $query->where('`id_currency` = ' . (int) $payment->id_currency);
-        $query->where('ABS(`cart_amount` - ' . (float) $payment->amount . ') <= 0.01');
-        $query->where("COALESCE(NULLIF(`tracking_code`, ''), `ref_num`) = '" . $reference . "'");
+        // Flow 2 creates the order; flow 3 records an actual deposit or balance receipt.
+        // Flow 4 is an account top-up and must never enter invoice accounting.
+        $query->where('((`flow_version` = 2'
+            . ' AND ABS(`cart_amount` - ' . (float) $payment->amount . ') <= 0.01'
+            . " AND " . $gatewayReference . " = '" . $reference . "')"
+            . ' OR (`flow_version` = 3 AND `id_order` = ' . (int) $order->id
+            . ' AND (`payment_order_id` IS NULL OR `payment_order_id` = ' . (int) $order->id . ')'
+            . ' AND ABS(`payment_amount` - ' . (float) $payment->amount . ') <= 0.01'
+            . " AND CONCAT(`provider`, ':', " . $gatewayReference . ") = '" . $reference . "'))");
         $rows = Db::getInstance()->executeS($query, true, false);
         if (!is_array($rows)) {
             throw new RuntimeException('The verified Payment Hub transaction could not be read.');

@@ -662,3 +662,37 @@ $_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_b67097e2b7645c7b8b886752dede4c4c'] 
 $_MODULE['<{ssbhesabfa}prestashop>configure_b67097e2b7645c7b8b886752dede4c4c'] = 'کد شخص درگاه را همان‌طور که در حسابفا نمایش داده می‌شود، وارد کنید.';
 $_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_b509d4526da64b35c1883916eaa68aa8'] = 'کد شخص %s را با رقم وارد کنید.';
 $_MODULE['<{ssbhesabfa}prestashop>configure_b509d4526da64b35c1883916eaa68aa8'] = 'کد شخص %s را با رقم وارد کنید.';
+
+// Manual gateway accounting methods (both use the gateway contact).
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_c10560e8a38d5cf91b5dae84f99f10d8'] = 'روش ثبت اسناد دریافت دستی';
+$_MODULE['<{ssbhesabfa}prestashop>configure_c10560e8a38d5cf91b5dae84f99f10d8'] = 'روش ثبت اسناد دریافت دستی';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_d76db473485ea091e3eecbae680f675b'] = 'هر دو روش روی شخص درگاه ثبت می\u200cشوند. این انتخاب برای دریافت\u200cهای دستی جدید اعمال می\u200cشود.';
+$_MODULE['<{ssbhesabfa}prestashop>configure_d76db473485ea091e3eecbae680f675b'] = 'هر دو روش روی شخص درگاه ثبت می\u200cشوند. این انتخاب برای دریافت\u200cهای دستی جدید اعمال می\u200cشود.';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_f6de7f5a7b95bb4f872f21b5e6ea50f6'] = 'روش قبلی: دریافت مبلغ پایه و ثبت درآمد خالص کارمزد (شخص درگاه)';
+$_MODULE['<{ssbhesabfa}prestashop>configure_f6de7f5a7b95bb4f872f21b5e6ea50f6'] = 'روش قبلی: دریافت مبلغ پایه و ثبت درآمد خالص کارمزد (شخص درگاه)';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_2be2d9d05bf33bfa5404918091e5ca50'] = 'روش جدید: دریافت کل مبلغ و ثبت هزینهٔ کارمزد (شخص درگاه)';
+$_MODULE['<{ssbhesabfa}prestashop>configure_2be2d9d05bf33bfa5404918091e5ca50'] = 'روش جدید: دریافت کل مبلغ و ثبت هزینهٔ کارمزد (شخص درگاه)';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_081aa27491d5b481a833f18e252f6109'] = 'برای هر دو روش استفاده می\u200cشود. کد شخص درگاه را وارد کنید تا ثبت دریافت دستی فعال شود.';
+$_MODULE['<{ssbhesabfa}prestashop>configure_081aa27491d5b481a833f18e252f6109'] = 'برای هر دو روش استفاده می\u200cشود. کد شخص درگاه را وارد کنید تا ثبت دریافت دستی فعال شود.';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_12be63c8453fd1203a29ea0b3d5683cb'] = 'یکی از دو روش ثبت اسناد دریافت دستی را انتخاب کنید.';
+$_MODULE['<{ssbhesabfa}prestashop>configure_12be63c8453fd1203a29ea0b3d5683cb'] = 'یکی از دو روش ثبت اسناد دریافت دستی را انتخاب کنید.';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_733759856b519cee65798f50dfcf9eb6'] = 'برای روش قبلی، مسیر حساب درآمد کارمزد را وارد کنید.';
+$_MODULE['<{ssbhesabfa}prestashop>configure_733759856b519cee65798f50dfcf9eb6'] = 'برای روش قبلی، مسیر حساب درآمد کارمزد را وارد کنید.';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_9e733437645d42f916078414cbb2c331'] = 'شخص درگاه: دریافت مبلغ پایه و درآمد خالص کارمزد';
+$_MODULE['<{ssbhesabfa}prestashop>configure_9e733437645d42f916078414cbb2c331'] = 'شخص درگاه: دریافت مبلغ پایه و درآمد خالص کارمزد';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_fc9a40c0a342d7b8c991a902acc6b71e'] = 'شخص درگاه: دریافت کل مبلغ و هزینهٔ کارمزد';
+$_MODULE['<{ssbhesabfa}prestashop>configure_fc9a40c0a342d7b8c991a902acc6b71e'] = 'شخص درگاه: دریافت کل مبلغ و هزینهٔ کارمزد';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_77090b9429550d073d8ccc686f734fbc'] = 'روش پرداختی آماده نیست. کد شخص درگاه و روش ثبت اسناد را در تنظیمات روش\u200cهای پرداخت تکمیل کنید.';
+$_MODULE['<{ssbhesabfa}prestashop>configure_77090b9429550d073d8ccc686f734fbc'] = 'روش پرداختی آماده نیست. کد شخص درگاه و روش ثبت اسناد را در تنظیمات روش\u200cهای پرداخت تکمیل کنید.';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_5f171493bd060f76792ba78510087ec5'] = 'روش قبلی مبلغ پایه و درآمد خالص کارمزد را ثبت می\u200cکند. روش جدید کل مبلغ و هزینهٔ کارمزد را ثبت می\u200cکند. هر دو روش روی شخص درگاه هستند.';
+$_MODULE['<{ssbhesabfa}prestashop>configure_5f171493bd060f76792ba78510087ec5'] = 'روش قبلی مبلغ پایه و درآمد خالص کارمزد را ثبت می\u200cکند. روش جدید کل مبلغ و هزینهٔ کارمزد را ثبت می\u200cکند. هر دو روش روی شخص درگاه هستند.';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_718ac0de06246f6ebb359a3bcbc9b608'] = 'روش ثبت را برای هر درگاه در تنظیمات روش\u200cهای پرداخت انتخاب کنید. روش فعال در این فهرست نمایش داده می\u200cشود.';
+$_MODULE['<{ssbhesabfa}prestashop>configure_718ac0de06246f6ebb359a3bcbc9b608'] = 'روش ثبت را برای هر درگاه در تنظیمات روش\u200cهای پرداخت انتخاب کنید. روش فعال در این فهرست نمایش داده می\u200cشود.';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_b456ca75cf00dd5f683821a7a88f6a96'] = 'کد شخص، روش ثبت دریافت دستی، کارمزد و حساب درآمد یا هزینه را برای هر درگاه جداگانه تنظیم کنید.';
+$_MODULE['<{ssbhesabfa}prestashop>configure_b456ca75cf00dd5f683821a7a88f6a96'] = 'کد شخص، روش ثبت دریافت دستی، کارمزد و حساب درآمد یا هزینه را برای هر درگاه جداگانه تنظیم کنید.';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_2895b650e6fd3deea5af1c0c6d2e26f5'] = 'ثبت دریافت و اسناد کارمزد';
+$_MODULE['<{ssbhesabfa}prestashop>configure_2895b650e6fd3deea5af1c0c6d2e26f5'] = 'ثبت دریافت و اسناد کارمزد';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_169717e50a8fd5236e2213ca216aee4c'] = 'روش ثبت خودکار دریافت اقساطی';
+$_MODULE['<{ssbhesabfa}prestashop>configure_169717e50a8fd5236e2213ca216aee4c'] = 'روش ثبت خودکار دریافت اقساطی';
+$_MODULE['<{ssbhesabfa}prestashop>ssbhesabfa_b17a97c12d5e85cc6af01dafab633517'] = 'برای پرداخت تأییدشدهٔ سفارش سایت، پیش‌پرداخت و تکمیل مانده اعمال می‌شود. روش ثبت پرداخت دستی را جداگانه در بخش پایین انتخاب کنید.';
+$_MODULE['<{ssbhesabfa}prestashop>configure_b17a97c12d5e85cc6af01dafab633517'] = 'برای پرداخت تأییدشدهٔ سفارش سایت، پیش‌پرداخت و تکمیل مانده اعمال می‌شود. روش ثبت پرداخت دستی را جداگانه در بخش پایین انتخاب کنید.';

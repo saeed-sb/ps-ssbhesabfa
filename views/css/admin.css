@@ -104,6 +104,29 @@
 .ssbhesabfa-payment-block-title strong { display: block; font-size: 15px; color: #333; margin-bottom: 3px; }
 .ssbhesabfa-payment-block-title span { display: block; font-size: 12px; color: #777; }
 .ssbhesabfa-payment-row label.control-label { font-weight: normal; }
+.ssbhesabfa-payment-sections .panel {
+    margin: 0 0 20px;
+    padding: 0;
+    border: 1px solid #dbe6ef;
+    border-radius: 6px;
+    box-shadow: none;
+    overflow: hidden;
+}
+.ssbhesabfa-payment-sections .panel:last-of-type { margin-bottom: 0; }
+#content.bootstrap .ssb-admin-wrap .ssbhesabfa-payment-sections .panel-heading {
+    display: block;
+    height: auto;
+    margin: 0;
+    padding: 15px 20px;
+    background: #f6f9fc;
+    border-bottom: 1px solid #dbe6ef;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.6;
+    white-space: normal;
+}
+.ssb-form-box .ssbhesabfa-payment-sections .form-wrapper { padding: 20px 16px 4px; }
+.ssbhesabfa-payment-sections .panel-heading .icon-credit-card { margin-inline-end: 6px; }
 .ssbhesabfa-fee-dependent, .ssbhesabfa-customer-fee-row { margin-bottom: 12px !important; }
 .ssb-inline-action-form { display: inline-block; margin: 0 3px 3px 0; }
 .ssb-inline-action-form-last { display: inline-block; margin: 0; }

@@ -86,7 +86,7 @@ class ManualReceivableSubject {
 function fresh() {
     Configuration::$values = array('TEST_QESTYAR_RECEIVABLE_FROM_PAYMENT' => 31360, 'TEST_RECEIVABLE_CONTACT_CODE' => '098132',
         'TEST_FEE_TYPE' => 'percent', 'TEST_FEE_PERCENT' => 7.7, 'TEST_CUSTOMER_CHARGE_PERCENT' => 10,
-        'TEST_FEE_PAYER' => 'customer', 'TEST_EXPENSE_ACCOUNT_PATH' => 'Expenses:Gateway');
+        'TEST_FEE_PAYER' => 'customer', 'TEST_EXPENSE_ACCOUNT_PATH' => 'Expenses:Gateway', 'TEST_MANUAL_ACCOUNTING_METHOD' => 'gross_expense');
     Tools::$values = array('SSBHESABFA_MANUAL_PAYMENT_METHOD' => 'TEST', 'SSBHESABFA_MANUAL_INVOICE_NUMBER' => 42,
         'SSBHESABFA_MANUAL_GATEWAY_PAID_AMOUNT' => 1100, 'SSBHESABFA_MANUAL_TRANSACTION_NUMBER' => 'gateway-ref-42',
         'SSBHESABFA_MANUAL_PAYMENT_DATE' => '2026-11-29');
@@ -154,4 +154,69 @@ check(!$s->submit()['success'] && !HesabfaApi::$writes, 'Deleted receipt require
 $s = fresh(); $s->submit(); Tools::$values['SSBHESABFA_MANUAL_GATEWAY_PAID_AMOUNT'] = 1200; HesabfaApi::$writes = array();
 check(!$s->submit()['success'] && !HesabfaApi::$writes, 'Changed amount cannot bypass persisted plan');
 $s = fresh(); check(strpos($s->form()['form']['submit']['title'], 'income') === false, 'Form describes accounting documents');
+
+$s = fresh(); unset(Configuration::$values['TEST_MANUAL_ACCOUNTING_METHOD']);
+Configuration::$values['TEST_INCOME_ACCOUNT_PATH'] = 'Income:Gateway';
+check($s->submit()['success'] && HesabfaApi::$writes[0][2] === 10000.0
+    && HesabfaApi::$documents[9001]['Debit'] === 153.0,
+    'Manual defaults to base receipt and net income even when website checkout uses gross accounting');
+
+$s = fresh(); Configuration::$values['TEST_MANUAL_ACCOUNTING_METHOD'] = 'net_income';
+Configuration::$values['TEST_INCOME_ACCOUNT_PATH'] = 'Income:Gateway';
+check(strpos($s->options()[0]['name'], 'net fee income') !== false, 'Manual list shows the selected method');
+check($s->submit()['success'] && HesabfaApi::$writes[0][2] === 10000.0, 'Net method posts the base amount to the invoice');
+$income = HesabfaApi::$documents[9001];
+check($income['Debit'] === 153.0 && $income['Transactions'][0]['ContactCode'] === '098132'
+    && $income['Transactions'][0]['AccountPath'] === ManualReceivableSubject::HESABFA_QESTYAR_RECEIVABLE_ACCOUNT_PATH
+    && $income['Transactions'][0]['BankCode'] === ''
+    && $income['Transactions'][1]['AccountPath'] === 'Income:Gateway' && $income['Transactions'][1]['Type'] === 1,
+    'Net income debits the same gateway contact and credits the configured income account');
+HesabfaApi::$writes = array(); Configuration::$values['TEST_MANUAL_ACCOUNTING_METHOD'] = 'gross_expense';
+Configuration::$values['TEST_CUSTOMER_CHARGE_PERCENT'] = 30;
+check($s->submit()['success'] && !HesabfaApi::$writes, 'Changing the selected method does not re-post an existing net receipt or income');
+$s = fresh(); Configuration::$values['TEST_MANUAL_ACCOUNTING_METHOD'] = 'net_income';
+Configuration::$values['TEST_INCOME_ACCOUNT_PATH'] = 'Income:Gateway'; HesabfaApi::$failFee = true;
+check(!$s->submit()['success'], 'Income failure is reported after the receipt');
+HesabfaApi::$failFee = false; HesabfaApi::$writes = array();
+Configuration::$values['TEST_MANUAL_ACCOUNTING_METHOD'] = 'gross_expense';
+Configuration::$values['TEST_INCOME_ACCOUNT_PATH'] = 'Income:Changed';
+Configuration::$values['TEST_RECEIVABLE_CONTACT_CODE'] = '76543';
+check($s->submit()['success'] && count(HesabfaApi::$writes) === 1
+    && (float) HesabfaApi::$documents[9001]['Debit'] === 153.0
+    && HesabfaApi::$documents[9001]['Transactions'][1]['AccountPath'] === 'Income:Gateway'
+    && HesabfaApi::$documents[9001]['Transactions'][0]['ContactCode'] === '098132',
+    'Income retry completes the saved plan despite changes to method, contact and income account');
+foreach (array('amount', 'contact', 'account', 'date', 'currency', 'reference', 'bank', 'deleted') as $edit) {
+    $s = fresh(); Configuration::$values['TEST_MANUAL_ACCOUNTING_METHOD'] = 'net_income';
+    Configuration::$values['TEST_INCOME_ACCOUNT_PATH'] = 'Income:Gateway'; $s->submit(); HesabfaApi::$writes = array();
+    if ($edit === 'amount') { HesabfaApi::$documents[9001]['Transactions'][0]['Amount'] = 1; }
+    if ($edit === 'contact') { HesabfaApi::$documents[9001]['Transactions'][0]['ContactCode'] = '123'; }
+    if ($edit === 'account') { HesabfaApi::$documents[9001]['Transactions'][1]['AccountPath'] = 'Income:Other'; }
+    if ($edit === 'date') { HesabfaApi::$documents[9001]['Date'] = '2026-11-28'; }
+    if ($edit === 'currency') { HesabfaApi::$documents[9001]['Transactions'][0]['Currency'] = 'IRT'; }
+    if ($edit === 'reference') { HesabfaApi::$documents[9001]['Transactions'][0]['Info'] = 'other'; }
+    if ($edit === 'bank') { HesabfaApi::$documents[9001]['Transactions'][0]['BankCode'] = '0019'; }
+    if ($edit === 'deleted') { HesabfaApi::$documents = array(); }
+    check(!$s->submit()['success'] && !HesabfaApi::$writes, 'Changed income prevents duplicate writes: ' . $edit);
+}
+$s = fresh(); Configuration::$values['TEST_MANUAL_ACCOUNTING_METHOD'] = 'net_income';
+check(!$s->submit()['success'] && !HesabfaApi::$writes, 'Missing income path is rejected before recording a receipt');
+$s = fresh(); Configuration::$values['TEST_MANUAL_ACCOUNTING_METHOD'] = 'net_income';
+Configuration::$values['TEST_CUSTOMER_CHARGE_PERCENT'] = 0;
+check($s->submit()['success'] && HesabfaApi::$documents[9001]['Debit'] === 847.0,
+    'A net method loss records the uncovered fee expense on the same contact');
+$s = fresh(); Configuration::$values['TEST_MANUAL_ACCOUNTING_METHOD'] = 'invalid';
+check(!$s->submit()['success'] && !HesabfaApi::$writes, 'An invalid selection cannot post accounting entries');
+$s = fresh(); Configuration::$values['TEST_MANUAL_ACCOUNTING_METHOD'] = 'net_income';
+Configuration::$values['TEST_INCOME_ACCOUNT_PATH'] = 'Income:Gateway';
+Configuration::$values['TEST_QESTYAR_RECEIVABLE_FROM_PAYMENT'] = 0;
+check($s->submit()['success'] && HesabfaApi::$receipts[0]['Transactions'][0]['Bank'] === null,
+    'Explicit net mode posts to the contact independently of the automatic Qestyar setting');
+$s = fresh(); $s->submit();
+$key = 'manual_invoice_payment:42:TEST:gateway-ref-42';
+$oldPlan = json_decode($s->operations[$key]['payment_plan'], true);
+foreach (array('accounting_method', 'gross_amount', 'income', 'income_path', 'income_contact', 'income_description') as $field) { unset($oldPlan[$field]); }
+$s->operations[$key]['payment_plan'] = json_encode($oldPlan);
+Configuration::$values['TEST_MANUAL_ACCOUNTING_METHOD'] = 'net_income'; HesabfaApi::$writes = array();
+check($s->submit()['success'] && !HesabfaApi::$writes, 'Plans created before the selector retain their original gross accounting');
 echo json_encode(array('success' => true, 'checks' => $checks, 'external_operations' => 0)), "\n";

@@ -56,10 +56,10 @@ class HesabfaPrestashopRepository {
 }
 class HubFixture { public $snapshot; public function getBalancePaymentFeeSnapshot($p, $o) { return $this->snapshot; } }
 class Order {
-    public static $total = 14628000;
+    public static $total = 14628000, $moduleName = 'ssbpaymenthub';
     public $id, $module = 'ssbpaymenthub', $reference = 'ORDER', $id_currency = 1, $total_paid_tax_incl;
     public $id_cart = 71, $id_shop = 1;
-    public function __construct($id) { $this->id = $id; $this->total_paid_tax_incl = self::$total; }
+    public function __construct($id) { $this->id = $id; $this->module = self::$moduleName; $this->total_paid_tax_incl = self::$total; }
 }
 class OrderPayment { public static $payment; public static function getByOrderReference($v) { return array(self::$payment); } }
 class HesabfaLock { public static function acquire($v) { return true; } public static function release($v) {} }
@@ -160,6 +160,7 @@ function fresh() {
     HesabfaPrestashopRepository::$installmentMethods = array();
     HesabfaPrestashopRepository::$verifiedProvider = '';
     Order::$total = 14628000;
+    Order::$moduleName = 'ssbpaymenthub';
     OrderPayment::$payment = (object) array('id' => 38901, 'amount' => 14628000, 'payment_method' => 'DigiPay', 'transaction_id' => '18999147321791645864499', 'date_add' => '2026-10-10 19:03:38', 'id_currency' => 1);
     return new FeeSubject();
 }
@@ -341,7 +342,43 @@ Configuration::$values[$mode] = OrderPayment::$payment->id + 1;
 check($s->setOrderPayment(38015) && isset(HesabfaApi::$receipts[0]['Transactions'][0]['Bank']), 'Payments before mode activation use the existing accounting method');
 $s = qestyarFixture();
 HesabfaPrestashopRepository::$installmentMethods = array();
-check($s->setOrderPayment(38015) && isset(HesabfaApi::$receipts[0]['Transactions'][0]['Bank']), 'A cash order uses the existing accounting method');
+Module::$qestyarInstalled = false;
+Configuration::$values[$digipay . '_MANUAL_ACCOUNTING_METHOD'] = 'net_income';
+check($s->setOrderPayment(38015) && HesabfaApi::$receipts[0]['Transactions'][0]['ContactCode'] === '000421'
+    && HesabfaApi::$receipts[0]['Transactions'][0]['Amount'] === 11000.0
+    && HesabfaApi::$documents[9001]['Debit'] === 847.0,
+    'Verified website credit checkout uses gross accounting without Qestyar and independently of the manual net method');
+$s = qestyarFixture();
+HesabfaPrestashopRepository::$installmentMethods = array();
+HesabfaPrestashopRepository::$verifiedProvider = 'saman';
+Configuration::$values['SSBHESABFA_PAYMENT_METHOD_' . md5('ssbpaymenthub|@provider:saman') . '_QESTYAR_RECEIVABLE_FROM_PAYMENT'] = 0;
+check($s->setOrderPayment(38015) && isset(HesabfaApi::$receipts[0]['Transactions'][0]['Bank']), 'A verified cash gateway keeps its bank accounting');
+$s = qestyarFixture();
+HesabfaPrestashopRepository::$installmentMethods = array();
+HesabfaPrestashopRepository::$verifiedProvider = 'saman';
+check($s->setOrderPayment(38015) && isset(HesabfaApi::$receipts[0]['Transactions'][0]['Bank']),
+    'An old global installment switch cannot opt a cash gateway into contact accounting');
+$s = qestyarFixture();
+HesabfaPrestashopRepository::$installmentMethods = array();
+HesabfaPrestashopRepository::$verifiedProvider = '';
+Configuration::$values[$p . '_QESTYAR_RECEIVABLE_FROM_PAYMENT'] = OrderPayment::$payment->id;
+check(!$s->setOrderPayment(38015) && !HesabfaApi::$writes,
+    'An unmatched configured website credit receipt cannot silently fall back to bank accounting');
+$s = qestyarFixture();
+Module::$qestyarInstalled = false;
+HesabfaPrestashopRepository::$installmentMethods = array();
+Order::$moduleName = 'psy_paymenthelper';
+Configuration::$values[$p . '_QESTYAR_RECEIVABLE_FROM_PAYMENT'] = OrderPayment::$payment->id;
+Configuration::$values[$p . '_RECEIVABLE_CONTACT_CODE'] = '000134';
+check($s->setOrderPayment(38015) && HesabfaApi::$receipts[0]['Transactions'][0]['ContactCode'] === '000134'
+    && HesabfaApi::$receipts[0]['Transactions'][0]['Amount'] === 11000.0,
+    'A configured native installment gateway uses the full website receipt without vendor metadata');
+$s = qestyarFixture(500);
+Module::$qestyarInstalled = false;
+Order::$total = 1100;
+check($s->setOrderPayment(38015) && HesabfaApi::$receipts[0]['Transactions'][0]['Amount'] === 5000.0
+    && HesabfaApi::$documents[9001]['Debit'] === 385.0,
+    'An exactly verified website deposit or balance receipt posts only its actual amount and full fee');
 $s = qestyarFixture();
 Configuration::$values[$mode] = -OrderPayment::$payment->id;
 check($s->setOrderPayment(38015) && isset(HesabfaApi::$receipts[0]['Transactions'][0]['Bank']), 'Switching back routes new payments through the existing accounting method');
@@ -381,14 +418,15 @@ $taraMode = $tara . $modeSuffix;
 $contact = $p . '_RECEIVABLE_CONTACT_CODE';
 $legacyPath = $p . '_RECEIVABLE_ACCOUNT_PATH';
 Tools::$values = array($formMode => '1', $contact => '000421');
-check(!isset($s->bankValues()[$formMode]) && $s->saveBank() && Configuration::get($formMode) === false, 'Mode activation requires Qestyar even for a submitted value');
+check($s->bankValues()[$formMode] === 0 && $s->saveBank() && Configuration::get($formMode) === 1,
+    'Website installment accounting can be configured without Qestyar');
 
 $s = fresh();
 Module::$qestyarInstalled = true;
 $inputs = array_column($s->bankForm()['form']['input'], null, 'name');
 check($s->bankValues()[$formMode] === 0 && isset($inputs[$formMode], $inputs[$taraMode]) && !isset($inputs[$mode], $inputs[$legacyPath])
-    && str_contains($inputs[$contact]['form_group_class'], ' hide')
-    && !str_contains($inputs[$p]['form_group_class'], ' hide'), 'Bank mode hides the contact field and has no receivables path input');
+    && !str_contains($inputs[$contact]['form_group_class'], ' hide')
+    && !str_contains($inputs[$p]['form_group_class'], ' hide'), 'Manual contact settings remain available independently of automatic bank mode');
 Tools::$values = array($formMode => '1', $contact => ' ۰۰۰۴۲۱ ', $p => '0042', $p . '_FEE_PAYER' => 'merchant');
 check($s->saveBank() && Configuration::get($formMode) === 1 && Configuration::get($contact) === '000421'
     && Configuration::get($p . '_FEE_PERCENT') === 7.7 && Configuration::get($p) === '0019'
@@ -397,10 +435,10 @@ $inputs = array_column($s->bankForm()['form']['input'], null, 'name');
 check(!str_contains($inputs[$contact]['form_group_class'], ' hide')
     && !str_contains($inputs[$p . '_EXPENSE_ACCOUNT_PATH']['form_group_class'], ' hide')
     && str_contains($inputs[$p]['form_group_class'], ' hide')
-    && str_contains($inputs[$p . '_INCOME_ACCOUNT_PATH']['form_group_class'], ' hide'), 'Receivables mode displays the contact and fee fields');
+    && !str_contains($inputs[$p . '_INCOME_ACCOUNT_PATH']['form_group_class'], ' hide'), 'Website receivables mode also displays the income field required by manual net accounting');
 
 Configuration::$values[$mode] = 10;
-Tools::$values = array($formMode => '0', $contact => '');
+Tools::$values = array($formMode => '0');
 check($s->saveBank() && Configuration::get($formMode) === 0 && Configuration::get($contact) === '000421'
     && $s->bankValues()[$formMode] === 0 && $s->bankValues()[$taraMode] === 1, 'Switching to bank mode preserves the saved contact');
 
@@ -418,6 +456,32 @@ foreach (array('', '000000', 'invalid') as $value) {
 Tools::$values = array($formMode => '1', $contact => '000421');
 Configuration::$failedKey = $formMode;
 check(!$s->saveBank() && Configuration::get($contact) === false && Configuration::get($formMode) === false, 'A failed mode write rolls back its contact setting');
+
+$s = fresh();
+$manualKey = $p . '_MANUAL_ACCOUNTING_METHOD';
+$taraManualKey = $tara . '_MANUAL_ACCOUNTING_METHOD';
+$inputs = array_column($s->bankForm()['form']['input'], null, 'name');
+check(isset($inputs[$manualKey], $inputs[$taraManualKey], $inputs[$contact], $inputs[$formMode]),
+    'Website and manual accounting methods are independently configurable without Qestyar being installed');
+Tools::$values = array($manualKey => 'net_income', $contact => '۰۰۰۴۲۱',
+    $taraManualKey => 'gross_expense', $tara . '_RECEIVABLE_CONTACT_CODE' => '000568');
+check($s->saveBank() && Configuration::get($manualKey) === 'net_income'
+    && Configuration::get($taraManualKey) === 'gross_expense' && Configuration::get($contact) === '000421'
+    && Configuration::get($formMode) === false && !HesabfaApi::$writes,
+    'Each gateway retains an independent manual method without posting documents or changing automatic accounting');
+Configuration::$values[$p . '_QESTYAR_RECEIVABLE_FROM_PAYMENT'] = 987;
+Tools::$values = array($manualKey => 'gross_expense');
+check($s->saveBank() && Configuration::get($manualKey) === 'gross_expense'
+    && Configuration::get($p . '_QESTYAR_RECEIVABLE_FROM_PAYMENT') === 987
+    && Configuration::get($p . '_CUSTOMER_CHARGE_PERCENT') === 6
+    && Configuration::get($p . '_INCOME_ACCOUNT_PATH') === 'Income:Gateway',
+    'Switching manual modes preserves automatic cutoff and the settings for the other method');
+Tools::$values = array($manualKey => 'invalid');
+try { $s->saveBank(); check(false, 'Invalid manual method is rejected'); }
+catch (InvalidArgumentException $e) { check(Configuration::get($manualKey) === 'gross_expense', 'Invalid selection leaves settings intact'); }
+Tools::$values = array($manualKey => 'net_income');
+Configuration::$failedKey = $manualKey;
+check(!$s->saveBank() && Configuration::get($manualKey) === 'gross_expense', 'Failed manual settings write rolls back');
 
 require dirname(__DIR__) . '/upgrade/upgrade-2.3.48.php';
 check(upgrade_module_2_3_48(null) && upgrade_module_2_3_48(null) && Db::$alterCount === 1, 'The operation journal schema upgrade is repeatable');

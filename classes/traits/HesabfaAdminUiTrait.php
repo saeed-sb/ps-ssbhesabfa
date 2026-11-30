@@ -517,7 +517,37 @@ trait HesabfaAdminUiTrait
             'id_language' => $this->context->language->id,
         );
         $function_name = 'get'.$form.'Form';
+        if ($form === 'Bank') {
+            return '<div class="ssbhesabfa-payment-sections">' . $helper->generateForm($this->getBankFormSections()) . '</div>';
+        }
         return $helper->generateForm(array($this->$function_name()));
+    }
+
+    private function getBankFormSections()
+    {
+        $definition = $this->getBankForm();
+        $sections = array();
+        $section = null;
+        foreach ($definition['form']['input'] as $input) {
+            if (strpos($input['form_group_class'] ?? '', 'ssbhesabfa-payment-block-start') !== false) {
+                if ($section !== null) {
+                    $sections[] = $section;
+                }
+                // The existing title already escapes the gateway name for HTML.
+                $title = trim(strip_tags($input['html_content']));
+                $section = array('form' => array(
+                    'legend' => array('title' => $title, 'icon' => 'icon-credit-card'),
+                    'input' => array(),
+                ));
+            } elseif ($section !== null) {
+                $section['form']['input'][] = $input;
+            }
+        }
+        if ($section !== null) {
+            $section['form']['submit'] = $definition['form']['submit'];
+            $sections[] = $section;
+        }
+        return $sections ?: array($definition);
     }
 
     protected function getConfigForm()
@@ -658,7 +688,6 @@ trait HesabfaAdminUiTrait
     protected function getBankForm()
     {
         $input_array = array();
-        $qestyarInstalled = Module::isInstalled('wavendorpay');
         $bank_options = array(
             array(
                 'id_option' => -1,
@@ -732,24 +761,39 @@ trait HesabfaAdminUiTrait
                     'form_group_class' => 'ssbhesabfa-payment-block-start',
                 );
 
-                $receivable = $qestyarInstalled && $this->getQestyarReceivableFirstPayment($paymentConfigId) > 0;
-                if ($qestyarInstalled) {
-                    $input_array[] = array(
-                        'col' => 5,
-                        'type' => 'select',
-                        'name' => $paymentConfigId . '_QESTYAR_RECEIVABLE_FROM_PAYMENT',
-                        'label' => $this->l('Payment receipt posting method'),
-                        'form_group_class' => 'ssbhesabfa-payment-row ssbhesabfa-payment-mode-row',
-                        'options' => array(
-                            'query' => array(
-                                array('id' => 0, 'name' => $this->l('Bank receipt with fee calculation')),
-                                array('id' => 1, 'name' => $this->l('Gateway receivables and fee expense')),
-                            ),
-                            'id' => 'id',
-                            'name' => 'name',
+                $receivable = $this->getQestyarReceivableFirstPayment($paymentConfigId) > 0;
+                $input_array[] = array(
+                    'col' => 5,
+                    'type' => 'select',
+                    'name' => $paymentConfigId . '_QESTYAR_RECEIVABLE_FROM_PAYMENT',
+                    'label' => $this->l('Automatic installment receipt method'),
+                    'desc' => $this->l('Applies to verified website order payments, including deposits and balance payments. Manual Gateway Payment has its own method below.'),
+                    'form_group_class' => 'ssbhesabfa-payment-row ssbhesabfa-payment-mode-row',
+                    'options' => array(
+                        'query' => array(
+                            array('id' => 0, 'name' => $this->l('Bank receipt with fee calculation')),
+                            array('id' => 1, 'name' => $this->l('Gateway receivables and fee expense')),
                         ),
-                    );
-                }
+                        'id' => 'id',
+                        'name' => 'name',
+                    ),
+                );
+
+                $input_array[] = array(
+                    'col' => 6,
+                    'type' => 'select',
+                    'name' => $paymentConfigId . '_MANUAL_ACCOUNTING_METHOD',
+                    'label' => $this->l('Manual gateway accounting method'),
+                    'desc' => $this->l('Both methods post to the gateway contact. This choice applies to new Manual Gateway Payments; existing payments keep their original method.'),
+                    'form_group_class' => 'ssbhesabfa-payment-row ssbhesabfa-manual-mode-row',
+                    'options' => array(
+                        'query' => array(
+                            array('id' => 'net_income', 'name' => $this->l('Base receipt and net fee income (gateway contact)')),
+                            array('id' => 'gross_expense', 'name' => $this->l('Full receipt and fee expense (gateway contact)')),
+                        ),
+                        'id' => 'id', 'name' => 'name',
+                    ),
+                );
 
                 $firstSetting = count($input_array);
                 /*
@@ -769,16 +813,14 @@ trait HesabfaAdminUiTrait
                     )
                 );
 
-                if ($qestyarInstalled) {
-                    $input_array[] = array(
+                $input_array[] = array(
                         'col' => 4,
                         'type' => 'text',
                         'name' => $paymentConfigId . '_RECEIVABLE_CONTACT_CODE',
                         'label' => $this->l('Gateway contact code'),
-                        'desc' => $this->l('Enter the gateway contact code as shown in Hesabfa.'),
+                        'desc' => $this->l('Used by both manual accounting methods. Enter the Hesabfa gateway contact code to enable manual payments for this gateway.'),
                         'form_group_class' => 'ssbhesabfa-payment-row',
                     );
-                }
 
                 /*
                  * Fee type
@@ -895,7 +937,8 @@ trait HesabfaAdminUiTrait
                     $receivable,
                     Configuration::get($paymentConfigId),
                     Configuration::get($paymentConfigId . '_FEE_TYPE'),
-                    Configuration::get($paymentConfigId . '_FEE_PAYER')
+                    Configuration::get($paymentConfigId . '_FEE_PAYER'),
+                    $this->getManualGatewayAccountingMethod($paymentConfigId)
                 );
                 for ($index = $firstSetting, $end = count($input_array); $index < $end; ++$index) {
                     $suffix = substr($input_array[$index]['name'], strlen($paymentConfigId));
@@ -973,20 +1016,20 @@ trait HesabfaAdminUiTrait
         if (empty($paymentMethodOptions)) {
             $paymentMethodOptions[] = array(
                 'id_option' => '',
-                'name' => $this->l('No eligible payment method found. Configure a gateway contact or a bank payment with a percent fee.'),
+                'name' => $this->l('No eligible payment method found. Configure the gateway contact and manual accounting method in Payment Methods.'),
             );
         }
 
         return array(
             'form' => array(
-                'description' => $this->l('For gateway contact methods, the full paid amount is registered to the gateway contact and the gateway fee is recorded as an expense.'),
+                'description' => $this->l('The selected method either records the base receipt and net fee income, or the full receipt and a separate fee expense. Both methods use the gateway contact.'),
                 'input' => array(
                     array(
                         'type' => 'select',
                         'label' => $this->l('Payment Method'),
                         'name' => 'SSBHESABFA_MANUAL_PAYMENT_METHOD',
                         'required' => true,
-                        'desc' => $this->l('Each method uses its accounting mode from Payment Methods settings. Gateway contact methods do not require a bank account.'),
+                        'desc' => $this->l('Choose the manual accounting method separately for each gateway in Payment Methods. The active method is shown in this list.'),
                         'options' => array(
                             'query' => $paymentMethodOptions,
                             'id' => 'id_option',
@@ -1500,20 +1543,18 @@ trait HesabfaAdminUiTrait
                 break;
             case 'Bank':
                 $keys = array();
-                $qestyarInstalled = Module::isInstalled('wavendorpay');
                 foreach ($this->getPaymentMethodsName() as $item) {
                     $id = $item['id'];
                     $keys[$id . '_TITLE'] = '';
                     $keys[$id] = Configuration::get($id);
                     $keys[$id . '_FEE_TYPE'] = Configuration::get($id . '_FEE_TYPE') ?: 'none';
                     $keys[$id . '_FEE_PAYER'] = Configuration::get($id . '_FEE_PAYER') ?: 'merchant';
+                    $keys[$id . '_MANUAL_ACCOUNTING_METHOD'] = $this->getManualGatewayAccountingMethod($id);
+                    $keys[$id . '_RECEIVABLE_CONTACT_CODE'] = Configuration::get($id . '_RECEIVABLE_CONTACT_CODE');
                     foreach (array('_FEE_PERCENT', '_FEE_FIXED', '_CUSTOMER_CHARGE_PERCENT', '_INCOME_ACCOUNT_PATH', '_EXPENSE_ACCOUNT_PATH', '_FEE_INCOME_CONTACT_CODE') as $suffix) {
                         $keys[$id . $suffix] = Configuration::get($id . $suffix);
                     }
-                    if ($qestyarInstalled) {
-                        $keys[$id . '_QESTYAR_RECEIVABLE_FROM_PAYMENT'] = (int) ($this->getQestyarReceivableFirstPayment($id) > 0);
-                        $keys[$id . '_RECEIVABLE_CONTACT_CODE'] = Configuration::get($id . '_RECEIVABLE_CONTACT_CODE');
-                    }
+                    $keys[$id . '_QESTYAR_RECEIVABLE_FROM_PAYMENT'] = (int) ($this->getQestyarReceivableFirstPayment($id) > 0);
                 }
                 break;
             case 'AccountingText':
@@ -1590,10 +1631,11 @@ trait HesabfaAdminUiTrait
         return $keys;
     }
 
-    private function getVisibleBankSettings($receivable, $bank, $feeType, $feePayer)
+    private function getVisibleBankSettings($receivable, $bank, $feeType, $feePayer, $manualMethod = null)
     {
         $suffixes = $receivable ? array('_RECEIVABLE_CONTACT_CODE') : array('');
-        if (!$receivable && in_array((string) $bank, array('', '0', '-1'), true)) {
+        $manualContact = in_array($manualMethod, array('net_income', 'gross_expense'), true);
+        if (!$receivable && !$manualContact && in_array((string) $bank, array('', '0', '-1'), true)) {
             return $suffixes;
         }
 
@@ -1608,14 +1650,23 @@ trait HesabfaAdminUiTrait
             if (in_array($feeType, array('percent', 'fixed', 'shaparak_purchase'), true)) {
                 $suffixes[] = '_EXPENSE_ACCOUNT_PATH';
             }
-        } else {
+        } elseif (!in_array((string) $bank, array('', '0', '-1'), true)) {
             $suffixes[] = '_FEE_PAYER';
             if ($feePayer === 'customer') {
                 array_push($suffixes, '_CUSTOMER_CHARGE_PERCENT', '_INCOME_ACCOUNT_PATH', '_EXPENSE_ACCOUNT_PATH', '_FEE_INCOME_CONTACT_CODE');
             }
         }
 
-        return $suffixes;
+        if ($manualContact) {
+            array_push($suffixes, '_RECEIVABLE_CONTACT_CODE', '_FEE_TYPE');
+            if ($manualMethod === 'net_income') {
+                array_push($suffixes, '_CUSTOMER_CHARGE_PERCENT', '_INCOME_ACCOUNT_PATH', '_FEE_INCOME_CONTACT_CODE');
+            }
+            if (in_array($feeType, array('percent', 'fixed', 'shaparak_purchase'), true)) {
+                $suffixes[] = '_EXPENSE_ACCOUNT_PATH';
+            }
+        }
+        return array_values(array_unique($suffixes));
     }
 
     private function normalizeBankSetting($suffix, $value)
@@ -1655,7 +1706,6 @@ trait HesabfaAdminUiTrait
 
     private function saveBankSettings()
     {
-        $qestyarInstalled = Module::isInstalled('wavendorpay');
         $formValues = $this->getConfigFormValues('Bank');
         $settings = array();
         $modeChanges = array();
@@ -1663,15 +1713,21 @@ trait HesabfaAdminUiTrait
             $id = $item['id'];
             $modeKey = $id . '_QESTYAR_RECEIVABLE_FROM_PAYMENT';
             $previousMode = $formValues[$modeKey] ?? 0;
-            $selection = $qestyarInstalled ? Tools::getValue($modeKey, $previousMode) : 0;
+            $selection = Tools::getValue($modeKey, $previousMode);
             if (!in_array($selection, array(0, 1, '0', '1'), true)) {
                 throw new InvalidArgumentException(sprintf($this->l('Select an installment accounting method for %s.'), $item['name']));
             }
             $receivable = (int) $selection === 1;
+            $manualKey = $id . '_MANUAL_ACCOUNTING_METHOD';
+            $manualMethod = Tools::getValue($manualKey, $formValues[$manualKey]);
+            if (!in_array($manualMethod, array('net_income', 'gross_expense'), true)) {
+                throw new InvalidArgumentException($this->l('Select a valid manual gateway accounting method.'));
+            }
+            $manualChanged = $manualMethod !== $formValues[$manualKey];
             $bank = Tools::getValue($id, $formValues[$id]);
             $feeType = Tools::getValue($id . '_FEE_TYPE', $formValues[$id . '_FEE_TYPE']);
             $feePayer = Tools::getValue($id . '_FEE_PAYER', $formValues[$id . '_FEE_PAYER']);
-            $visible = $this->getVisibleBankSettings($receivable, is_scalar($bank) ? $bank : '', $feeType, $feePayer);
+            $visible = $this->getVisibleBankSettings($receivable, is_scalar($bank) ? $bank : '', $feeType, $feePayer, $manualMethod);
 
             $gatewaySettings = array();
             foreach ($visible as $suffix) {
@@ -1680,7 +1736,7 @@ trait HesabfaAdminUiTrait
                 if (!is_scalar($value) || ($suffix === '' && (string) $value === '0')) {
                     continue;
                 }
-                if ($suffix === '_RECEIVABLE_CONTACT_CODE') {
+                if (in_array($suffix, array('_RECEIVABLE_CONTACT_CODE', '_FEE_INCOME_CONTACT_CODE'), true)) {
                     try {
                         $value = HesabfaFreightPerson::normalizeCode($value);
                     } catch (InvalidArgumentException $e) {
@@ -1695,8 +1751,9 @@ trait HesabfaAdminUiTrait
             }
 
             $modeChanged = (int) $selection !== $previousMode;
-            if ($receivable && ($modeChanged || $gatewaySettings)) {
-                $values = $gatewaySettings + $formValues;
+            $values = $gatewaySettings + $formValues;
+            if (($receivable && ($modeChanged || $gatewaySettings)) || $manualChanged
+                || (!empty($values[$id . '_RECEIVABLE_CONTACT_CODE']) && $gatewaySettings)) {
                 $contactCode = trim((string) $values[$id . '_RECEIVABLE_CONTACT_CODE']);
                 $expensePath = trim((string) $values[$id . '_EXPENSE_ACCOUNT_PATH']);
                 $feeType = $values[$id . '_FEE_TYPE'];
@@ -1709,9 +1766,16 @@ trait HesabfaAdminUiTrait
                 if ($hasFee && ($expensePath === '' || $this->isQestyarReceivableAccountPath($expensePath))) {
                     throw new InvalidArgumentException(sprintf($this->l('Enter a separate fee expense account path for %s.'), $item['name']));
                 }
+                if ($manualMethod === 'net_income' && (float) $values[$id . '_CUSTOMER_CHARGE_PERCENT'] > 0
+                    && (trim((string) $values[$id . '_INCOME_ACCOUNT_PATH']) === '' || $this->isQestyarReceivableAccountPath($values[$id . '_INCOME_ACCOUNT_PATH']))) {
+                    throw new InvalidArgumentException($this->l('Enter the fee income account path for the base receipt method.'));
+                }
             }
 
             $settings += $gatewaySettings;
+            if (Tools::getValue($manualKey, null) !== null) {
+                $settings[$manualKey] = $manualMethod;
+            }
             if ($modeChanged) {
                 $modeChanges[$modeKey] = $receivable;
             }

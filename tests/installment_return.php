@@ -2,11 +2,17 @@
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 define('_PS_VERSION_', '8.2.9');
 class Configuration {
-    public static function get($key) { return $key === 'SSBHESABFA_INVOICE_PROJECT' ? 'فروش وب‌سایت' : false; }
+    public static $values=array();
+    public static function get($key) { return self::$values[$key] ?? ($key === 'SSBHESABFA_INVOICE_PROJECT' ? 'فروش وب‌سایت' : false); }
 }
+class Currency { public $iso_code='IRR'; public function __construct($id) {} }
 class Module {
     public static $installed = true;
     public static function isInstalled($name) { return self::$installed && $name === 'wavendorpay'; }
+}
+class OrderPayment {
+    public static $payments = array();
+    public static function getByOrderReference($reference) { return self::$payments; }
 }
 class Validate { public static function isLoadedObject($obj) { return is_object($obj); } }
 class HesabfaSecurity { public static function isOperational() { return true; } }
@@ -31,14 +37,19 @@ class HesabfaPrestashopRepository {
     public static $details = array(7);
     public static function getInstallmentOrderDetailIds($id) { return self::$details; }
     public static function orderHasFreeShippingCartRule($id) { return false; }
+    public static function getInstallmentPaymentModules($id) { return array(); }
+    public static function getVerifiedCheckoutProvider($order,$payment) { return 'digipay'; }
 }
-class HesabfaFreightPerson { public static function managedCarrier($carrier,$shop) { return true; } }
+class HesabfaFreightPerson {
+    public static function managedCarrier($carrier,$shop) { return true; }
+    public static function normalizeCode($value) { return trim($value); }
+}
 class Order {
     public $id, $reference='UXNLEYOVX', $id_customer=4, $id_address_invoice=1, $id_address_delivery=1, $id_carrier=0, $id_shop=1;
     public $total_paid_tax_incl=11000, $total_discounts=0, $total_products=11000, $total_shipping_tax_incl=0;
     public $total_wrapping_tax_excl=0, $date_add='2026-11-17 10:00:00', $date_upd='2026-11-20 10:00:00';
-    public static $products = array();
-    public function __construct($id) { $this->id=$id; }
+    public static $products = array(), $values=array();
+    public function __construct($id) { $this->id=$id; foreach(self::$values as $key=>$value) { $this->{$key}=$value; } }
     public function getProducts() { return self::$products; }
 }
 class HesabfaApiResponse { public static function normalize($r) { return $r; } }
@@ -64,6 +75,7 @@ class HesabfaApi {
         $invoice=json_decode(json_encode($data));
         $invoice->Number=$number;
         $invoice->Payable=$sum+($data['Freight']??0);
+        foreach($data['Others']??array() as $other) { $invoice->Payable+=($other['Add']?1:-1)*$other['Amount']; }
         $invoice->Paid=0;
         $invoice->Rest=$invoice->Payable;
         if($data['InvoiceType']===2) { self::$returned=$invoice; } else { self::$sale=$invoice; }
@@ -107,10 +119,12 @@ class HesabfaApi {
     }
 }
 require dirname(__DIR__).'/classes/HesabfaDateHelper.php';
+require dirname(__DIR__).'/classes/services/HesabfaPaymentFeeService.php';
 require dirname(__DIR__).'/classes/traits/HesabfaPaymentTrait.php';
 require dirname(__DIR__).'/classes/traits/HesabfaReturnTrait.php';
 class ReturnSubject {
     use HesabfaPaymentTrait, HesabfaReturnTrait;
+    const HESABFA_QESTYAR_RECEIVABLE_ACCOUNT_PATH='دارایی ها : دارایی های جاری : حساب های دریافتنی : حساب های دریافتنی';
     public $operations=array(), $issues=array(), $block=false;
     public function getInvoiceCodeByOrderId($id) { return HesabfaMappingRepository::$values['order'] ?? null; }
     public function getOrderPriceInHesabfaDefaultCurrency($price,$id) { return (float)$price*10; }
@@ -140,6 +154,9 @@ class ReturnSubject {
 }
 function fixture($fee=8470) {
     Module::$installed=true;
+    OrderPayment::$payments=array();
+    Order::$values=array();
+    Configuration::$values=array();
     HesabfaMappingRepository::$values=array('order'=>2080);
     HesabfaApi::$returned=null;
     HesabfaApi::$writes=array();
@@ -171,6 +188,14 @@ function fixture($fee=8470) {
 $checks=0;
 function verify($ok,$message) { global $checks; ++$checks; if(!$ok) { throw new RuntimeException($message); } }
 $date='2026-11-18 12:34:56';
+$s=fixture();
+Module::$installed=false;
+$pending=HesabfaOperationRepository::$payments[0];
+$s->operations[$pending['operation_key']]=array('status'=>'failed','payment_plan'=>$pending['payment_plan']);
+OrderPayment::$payments=array((object)array('id'=>39054,'amount'=>11000,'transaction_id'=>'trx-original'));
+$detector=new ReflectionMethod(ReturnSubject::class,'hasUnregisteredInstallmentPayment');
+$detector->setAccessible(true);
+verify($detector->invoke($s,new Order(38166),2080), 'A pending website receipt is detected on cancellation without Qestyar.');
 $s=fixture();
 verify($s->setOrder(38166,2,null,null,$date), 'A normal order return must complete all three entries: '.implode(' ',$s->issues));
 verify(HesabfaApi::$writes===array('invoice','payment','reversal'), 'A return creates exactly one invoice, refund and reversal');
@@ -231,6 +256,28 @@ $s=fixture();
 HesabfaMappingRepository::$values=array();
 HesabfaPrestashopRepository::$details=array();
 verify($s->setOrder(38166) && (float)HesabfaApi::$sale->InvoiceItems[0]->UnitPrice===100000.0, 'An ordinary invoice retains its original pricing behavior');
+$s=fixture();
+Module::$installed=false;
+HesabfaMappingRepository::$values=array();
+HesabfaPrestashopRepository::$details=array();
+Order::$products[7]['unit_price_tax_excl']=Order::$products[7]['unit_price_tax_incl']=Order::$products[7]['product_price']=10000;
+Order::$values=array('module'=>'ssbpaymenthub','id_currency'=>1,'total_products'=>10000,'total_products_wt'=>10000,'total_wrapping_tax_incl'=>0);
+$gateway='SSBHESABFA_PAYMENT_METHOD_'.md5('ssbpaymenthub|@provider:digipay');
+Configuration::$values=array($gateway.'_QESTYAR_RECEIVABLE_FROM_PAYMENT'=>39054,$gateway.'_RECEIVABLE_CONTACT_CODE'=>'000421',$gateway.'_FEE_TYPE'=>'none');
+OrderPayment::$payments=array((object)array('id'=>39054,'amount'=>11000,'id_currency'=>1,'transaction_id'=>'website-ref','date_add'=>'2026-11-30 10:00:00'));
+verify($s->setOrder(38166) && (float)HesabfaApi::$sale->Payable===110000.0
+    && (float)HesabfaApi::$sale->Others[0]->Amount===10000.0,
+    'A verified website order without Vendor Pay includes its actual native surcharge in the invoice once');
+$s=fixture();
+Module::$installed=false;
+HesabfaMappingRepository::$values=array();
+HesabfaPrestashopRepository::$details=array();
+Order::$products[7]['unit_price_tax_excl']=Order::$products[7]['unit_price_tax_incl']=Order::$products[7]['product_price']=11000;
+Order::$values=array('module'=>'ssbpaymenthub','id_currency'=>1,'total_products_wt'=>11000,'total_wrapping_tax_incl'=>0);
+Configuration::$values=array($gateway.'_QESTYAR_RECEIVABLE_FROM_PAYMENT'=>39054,$gateway.'_RECEIVABLE_CONTACT_CODE'=>'000421',$gateway.'_FEE_TYPE'=>'none');
+OrderPayment::$payments=array((object)array('id'=>39054,'amount'=>11000,'id_currency'=>1,'transaction_id'=>'website-ref','date_add'=>'2026-11-30 10:00:00'));
+verify($s->setOrder(38166) && (float)HesabfaApi::$sale->Payable===110000.0 && empty(HesabfaApi::$sale->Others),
+    'A surcharge already included in the recorded line price is never added again');
 $s=fixture();
 HesabfaMappingRepository::$values=array();
 HesabfaPrestashopRepository::$details=array(7);

@@ -73,7 +73,7 @@
 
             {if $active_tab == 'Payments'}
                 {if $live_mode == true}
-                    <div class="ssb-card"><div class="ssb-card-header"><div><h3>{l s='Payment Methods / Banks' mod='ssbhesabfa'}</h3><p>{l s='Each gateway has its own Hesabfa bank, fee policy, income account path and optional contact code.' mod='ssbhesabfa'}</p></div></div><div class="ssb-card-body ssb-form-box">{$Bank}</div></div>
+                    <div class="ssb-card"><div class="ssb-card-header"><div><h3>{l s='Payment Methods / Banks' mod='ssbhesabfa'}</h3><p>{l s='Configure the gateway contact, manual accounting method, fee and income or expense accounts separately for each gateway.' mod='ssbhesabfa'}</p></div></div><div class="ssb-card-body ssb-form-box">{$Bank}</div></div>
                 {else}
                     <div class="ssb-card"><div class="ssb-card-body"><div class="alert alert-info">{l s='Payment mapping is disabled until the API connection is configured.' mod='ssbhesabfa'}</div></div></div>
                 {/if}

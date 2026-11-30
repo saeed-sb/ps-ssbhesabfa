@@ -193,7 +193,7 @@ class Ssbhesabfa extends Module
     {
         $this->name = 'ssbhesabfa';
         $this->tab = 'billing_invoicing';
-        $this->version = '2.3.56';
+        $this->version = '2.3.59';
         $this->author = 'Saeed Sattar Beglou';
         $this->need_instance = 0;
 
@@ -315,7 +315,7 @@ class Ssbhesabfa extends Module
         $controller = Tools::getValue('controller');
         if (Tools::getValue('module_name') == $this->name || Tools::getValue('configure') == $this->name || strpos((string) $controller, 'AdminSsbHesabfa') === 0) {
             $this->context->controller->addJqueryUI('ui.datepicker');
-            $this->context->controller->addCSS($this->_path . 'views/css/admin.css');
+            $this->context->controller->addCSS($this->_path . 'views/css/admin.css?v=' . $this->version);
             $this->context->controller->addJS($this->_path . 'views/js/admin.js?v=' . $this->version);
         }
     }

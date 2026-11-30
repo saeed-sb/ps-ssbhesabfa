@@ -109,11 +109,11 @@
 
 $(document).ready(function () {
     var bankSelector = '.ssbhesabfa-payment-bank-row select';
-    var paymentSelector = bankSelector + ', .ssbhesabfa-payment-mode-row select, .ssbhesabfa-fee-type-row select, .ssbhesabfa-fee-payer-row select';
+    var paymentSelector = bankSelector + ', .ssbhesabfa-payment-mode-row select, .ssbhesabfa-manual-mode-row select, .ssbhesabfa-fee-type-row select, .ssbhesabfa-fee-payer-row select';
 
     function updatePaymentFields(select) {
         var form = $(select.form);
-        var baseName = select.name.replace(/(_QESTYAR_RECEIVABLE_FROM_PAYMENT|_FEE_TYPE|_FEE_PAYER)$/, '');
+        var baseName = select.name.replace(/(_QESTYAR_RECEIVABLE_FROM_PAYMENT|_MANUAL_ACCOUNTING_METHOD|_FEE_TYPE|_FEE_PAYER)$/, '');
 
         function field(suffix) {
             return form.find('[name="' + baseName + suffix + '"]');
@@ -129,12 +129,14 @@ $(document).ready(function () {
         var bank = field('').val();
         var hasBank = !!bank && bank !== '0' && bank !== '-1';
         var feeType = field('_FEE_TYPE').val();
-        var showFees = receivable || hasBank;
-        var customerPays = !receivable && hasBank && field('_FEE_PAYER').val() === 'customer';
+        var manualMethod = field('_MANUAL_ACCOUNTING_METHOD').val();
+        var manualContact = manualMethod === 'net_income' || manualMethod === 'gross_expense';
+        var showFees = receivable || hasBank || manualContact;
+        var customerPays = (!receivable && hasBank && field('_FEE_PAYER').val() === 'customer') || manualMethod === 'net_income';
         var hasFee = ['percent', 'fixed', 'shaparak_purchase'].indexOf(feeType) !== -1;
 
         show('', !receivable);
-        show('_RECEIVABLE_CONTACT_CODE', receivable);
+        show('_RECEIVABLE_CONTACT_CODE', receivable || manualContact);
         show('_FEE_TYPE', showFees);
         show('_FEE_PERCENT', showFees && feeType === 'percent');
         show('_FEE_FIXED', showFees && feeType === 'fixed');
@@ -142,7 +144,7 @@ $(document).ready(function () {
         show('_CUSTOMER_CHARGE_PERCENT', customerPays);
         show('_INCOME_ACCOUNT_PATH', customerPays);
         show('_FEE_INCOME_CONTACT_CODE', customerPays);
-        show('_EXPENSE_ACCOUNT_PATH', receivable ? hasFee : customerPays);
+        show('_EXPENSE_ACCOUNT_PATH', ((receivable || manualContact) && hasFee) || customerPays);
     }
 
     $(bankSelector).each(function () { updatePaymentFields(this); });

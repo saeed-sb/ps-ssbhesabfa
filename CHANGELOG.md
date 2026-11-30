@@ -1,3 +1,21 @@
+## 2.3.59 - 2026-11-30
+
+- Apply gateway contact receipts and full fee expenses to verified website installment orders, deposits and balance payments independently of Vendor Pay. Resolve the exact verified gateway, amount, reference, customer and shop before posting.
+- Use the recorded selling prices for those invoices and include any native payment surcharge once, so the invoice payable matches the full order receipt.
+- Default new manual gateway receipts to the base receipt and net fee income method, independently of website accounting. Preserve saved plans and request identities when retrying.
+- Keep website and manual accounting settings available independently of Vendor Pay, and detect pending website receipts when processing a return.
+
+## 2.3.58 - 2026-11-30
+
+- Group each gateway in Payment Methods into its own native PrestaShop section with the gateway name in the header. Preserve the single settings form and current field values.
+
+## 2.3.57 - 2026-11-30
+
+- Choose the manual gateway accounting method independently for each gateway: base receipt with net fee income, or full receipt with a separate gateway fee expense. Both methods use the gateway contact.
+- Show the active method in Manual Gateway Payment and expose its contact, surcharge and accounting fields without requiring Qestyar.
+- Preserve the original contact, amounts, accounts and method for retries; changing settings does not replay existing receipts or fee documents. The upgrade changes code only.
+- Add standalone coverage for both methods, independent settings, partial retries and edited accounting entries.
+
 ## 2.3.56 - 2026-11-22
 
 - Publish the common main and installment-receivables source from 2.3.55 as a new installable package.

@@ -108,9 +108,6 @@ trait HesabfaReturnTrait
 
     private function hasUnregisteredInstallmentPayment($order, $saleNumber)
     {
-        if (!Module::isInstalled('wavendorpay')) {
-            return false;
-        }
         foreach (OrderPayment::getByOrderReference($order->reference) as $payment) {
             if ($payment->amount <= 0 || empty($payment->transaction_id)) {
                 continue;
