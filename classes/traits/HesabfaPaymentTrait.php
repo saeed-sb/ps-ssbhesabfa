@@ -1916,8 +1916,9 @@ trait HesabfaPaymentTrait
             && ltrim($first, '0') === ltrim($second, '0'));
     }
 
-    private function verifyPaymentFeeExpenseDocument($hesabfa, array $operation, $bankCode, array $breakdown, $date, $reference)
+    private function verifyPaymentFeeExpenseDocument($hesabfa, array $operation, $bankCode, array $breakdown, $date, $reference, &$verifiedDocument = null)
     {
+        $verifiedDocument = null;
         $number = isset($operation['external_reference']) ? (string) $operation['external_reference'] : '';
         if (!ctype_digit($number) || (int) $number <= 0) { return 'conflict'; }
         $response = $hesabfa->documentGet((int) $number);
@@ -1931,16 +1932,28 @@ trait HesabfaPaymentTrait
             || !is_array($doc['Transactions'])
             || (int) $doc['Number'] !== (int) $number || count($doc['Transactions']) !== 2
             || substr($doc['Date'], 0, 10) !== substr($date, 0, 10)
-            || abs((float) $doc['Debit'] - $amount) > 0.01 || abs((float) $doc['Credit'] - $amount) > 0.01) { return 'conflict'; }
+            || !is_numeric($doc['Debit']) || !is_numeric($doc['Credit'])) { return 'conflict'; }
         $currency = $breakdown['currency'] ?? (new Currency(Configuration::get('SSBHESABFA_HESABFA_DEFAULT_CURRENCY')))->iso_code;
         $receivable = $breakdown['receivable_account_path'] ?? null;
+        // For a fractional IRR fee Hesabfa may post whole rials in the ledger
+        // while retaining the submitted fee in each line's CurrencyAmount.
+        $fractionalRial = $receivable !== null && $currency === 'IRR' && round($amount) !== $amount;
+        $ledgerAmount = $amount;
+        if ($fractionalRial && (float) $doc['Debit'] === round($amount)) {
+            $ledgerAmount = round($amount);
+        }
+        $tolerance = $fractionalRial ? 0.0 : 0.01;
+        if (abs((float) $doc['Debit'] - $ledgerAmount) > $tolerance
+            || abs((float) $doc['Credit'] - $ledgerAmount) > $tolerance) { return 'conflict'; }
         $creditPath = $receivable ?? self::HESABFA_DEFAULT_BANK_ACCOUNT_PATH;
         $expectedContactCode = $breakdown['receivable_contact_code'] ?? null;
         $expense = false;
         $credit = false;
         foreach ($doc['Transactions'] as $t) {
             if (!isset($t['Amount'], $t['Type'], $t['AccountPath'], $t['Currency'], $t['Info'])
-                || abs((float) $t['Amount'] - $amount) > 0.01 || $t['Currency'] !== $currency
+                || !is_numeric($t['Amount']) || abs((float) $t['Amount'] - $ledgerAmount) > $tolerance
+                || ($fractionalRial && (!is_numeric($t['CurrencyAmount'] ?? null) || (float) $t['CurrencyAmount'] !== $amount))
+                || $t['Currency'] !== $currency
                 || (string) $t['Info'] !== (string) $reference) { return 'conflict'; }
             $account = preg_replace('/\s*:\s*/u', ':', trim($t['AccountPath']));
             if ((int) $t['Type'] === 0 && empty($t['BankCode']) && empty($t['ContactCode'])
@@ -1956,7 +1969,9 @@ trait HesabfaPaymentTrait
             if ((int) $t['Type'] === 1 && $matchesCreditTarget
                 && $account === preg_replace('/\s*:\s*/u', ':', trim($creditPath))) { $credit = true; }
         }
-        return $expense && $credit ? 'exists' : 'conflict';
+        if (!$expense || !$credit) { return 'conflict'; }
+        $verifiedDocument = $doc;
+        return 'exists';
     }
 
     private function savePaymentFeeIncomeDocument($bankCode, $incomeAccountPath, $contactCode, $date, $amount, $description = null, $project = null)
