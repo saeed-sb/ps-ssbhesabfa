@@ -1,5 +1,7 @@
 <?php
 
+require_once dirname(__DIR__, 2) . '/classes/SsbHesabfaAdminToken.php';
+
 trait HesabfaJobTrait
 {
     protected function safeSetOrderFromHook($idOrder, $orderType = 0, $reference = null, $hookName = '')
@@ -162,8 +164,8 @@ trait HesabfaJobTrait
             return array('type' => 'error', 'message' => $this->l('Invalid order request.'));
         }
 
-        $token = (string) Tools::getValue('ssbhesabfa_order_token');
-        if ($token !== $this->getAdminOrderHesabfaToken()) {
+        $token = Tools::getValue('ssbhesabfa_order_token');
+        if (!\SsbHesabfaAdminToken::isValid($token, $this->context, $this->getAdminOrderHesabfaToken())) {
             return array('type' => 'error', 'message' => $this->l('Invalid security token.'));
         }
 
