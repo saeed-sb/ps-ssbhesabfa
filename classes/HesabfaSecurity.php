@@ -42,8 +42,25 @@ class HesabfaSecurity
 
     public static function validAdminPost($controller)
     {
-        return isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST'
-            && self::matchesSecret(Tools::getAdminTokenLite($controller), Tools::getValue('token'));
+        if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST') {
+            return false;
+        }
+        $provided = Tools::getValue('token');
+        if (!is_string($provided) || $provided === '') { return false; }
+
+        try {
+            // PrestaShop 9 masks CSRF tokens per request; compare through its session validator.
+            if (class_exists('PrestaShop\\PrestaShop\\Adapter\\SymfonyContainer')) {
+                $container = \PrestaShop\PrestaShop\Adapter\SymfonyContainer::getInstance();
+                $service = 'PrestaShopBundle\\Security\\Admin\\UserTokenManager';
+                if ($container !== null && $container->has($service)) {
+                    return (bool) $container->get($service)->isTokenValid();
+                }
+            }
+
+            // Keep legacy installations without the native service compatible.
+            return self::matchesSecret(Tools::getAdminTokenLite($controller), $provided);
+        } catch (Throwable $e) { return false; }
     }
 
     public static function cronToken(array $server)
@@ -71,3 +88,4 @@ class HesabfaSecurity
             && self::matchesSecret($password, $request->Password);
     }
 }
+

@@ -16,6 +16,18 @@ class Tools {
     public static function isSubmit($key) { return array_key_exists($key, self::$values); }
     public static function getAdminTokenLite($controller) { return 'csrf-' . $controller; }
 }
+class NativeTokenManagerFixture {
+    public $valid = true, $fail = false, $calls = 0;
+    public function isTokenValid() { ++$this->calls; if ($this->fail) { throw new RuntimeException('validator unavailable'); } return $this->valid; }
+}
+class SymfonyContainerFixture {
+    public static $instance;
+    public $validator;
+    public static function getInstance() { return self::$instance; }
+    public function has($service) { return $service === 'PrestaShopBundle\\Security\\Admin\\UserTokenManager'; }
+    public function get($service) { return $this->validator; }
+}
+class_alias('SymfonyContainerFixture', 'PrestaShop\\PrestaShop\\Adapter\\SymfonyContainer');
 class Configuration { public static $updates=array(); public static function updateValue($key,$value) { self::$updates[$key]=$value; return true; } public static function get($key) { return $key === 'SSBHESABFA_LIVE_MODE' ? 1 : 'canary-stored-secret'; } }
 require dirname(__DIR__).'/classes/HesabfaSecurity.php';
 require dirname(__DIR__).'/classes/HesabfaLogService.php';
@@ -110,4 +122,45 @@ HesabfaRequestUniqueId::beginContext('outer',$saved['outer'],$persist); check(He
 HesabfaRequestUniqueId::beginContext('failure',array(),function(){return false;}); $failed=false;
 try { HesabfaRequestUniqueId::generate('invoice/save',array()); } catch (RuntimeException $e) { $failed=true; } finally { HesabfaRequestUniqueId::endContext(); }
 check($failed,'Failed persistence allowed outbound write');
+
+// A valid form token can differ from the mask generated on the next request.
+$native = new NativeTokenManagerFixture();
+$container = new SymfonyContainerFixture(); $container->validator = $native;
+SymfonyContainerFixture::$instance = $container;
+$probe->context->controller->controller_name = 'AdminSsbHesabfaManualPayment';
+Profile::$access = array('AdminSsbHesabfaManualPayment'=>array('view'=>1,'add'=>1));
+Tools::$values = array('ssb_admin_section'=>'ManualPayment', 'submitSsbhesabfaModuleManualGatewayPayment'=>1, 'token'=>'masked-token-from-form-render');
+$_SERVER['REQUEST_METHOD'] = 'POST';
+check($probe->authorize(), 'Authorized manual payment with a valid masked token was rejected');
+check($native->calls === 1, 'Native session CSRF validator was not used');
+
+$native->valid = false;
+Tools::$values['token'] = 'csrf-AdminSsbHesabfaManualPayment';
+check(!$probe->authorize(), 'Native CSRF rejection fell back to token string equality');
+$native->valid = true; $native->fail = true;
+check(!$probe->authorize(), 'Native validator exception failed open'); $native->fail = false;
+
+foreach (array('', null, false, array('invalid')) as $invalidToken) {
+    Tools::$values['token'] = $invalidToken;
+    check(!$probe->authorize(), 'Empty or non-string admin token was accepted');
+}
+unset(Tools::$values['token']); check(!$probe->authorize(), 'Missing admin token was accepted');
+Tools::$values['token'] = 'masked-token-from-form-render';
+$_SERVER['REQUEST_METHOD'] = 'GET'; check(!$probe->authorize(), 'Native CSRF validation allowed a GET mutation');
+$_SERVER['REQUEST_METHOD'] = 'POST';
+Profile::$access['AdminSsbHesabfaManualPayment']['add'] = 0;
+check(!$probe->authorize(), 'Valid CSRF bypassed manual payment create permission');
+Profile::$access['AdminSsbHesabfaManualPayment']['add'] = 1;
+Profile::$access['AdminSsbHesabfaManualPayment']['view'] = 0;
+check(!$probe->authorize(), 'Valid CSRF bypassed manual payment read permission');
+Profile::$access['AdminSsbHesabfaManualPayment']['view'] = 1;
+Tools::$values['submitSsbhesabfaModuleConfig'] = 1;
+check(!$probe->authorize(), 'Valid manual payment token bypassed settings permission');
+unset(Tools::$values['submitSsbhesabfaModuleConfig']);
+
+SymfonyContainerFixture::$instance = null;
+Tools::$values['token'] = 'csrf-AdminSsbHesabfaManualPayment';
+check($probe->authorize(), 'Legacy installations without a native token service were rejected');
+Tools::$values['token'] = 'wrong'; check(!$probe->authorize(), 'Invalid legacy token was accepted');
 echo "PASS: admin ACL/CSRF, blank secrets, strict webhook authentication/size, cron header, lifecycle/tenancy, log redaction, nested/persisted request IDs\n";
+
