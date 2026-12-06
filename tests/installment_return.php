@@ -109,8 +109,14 @@ class HesabfaApi {
                 foreach($value as $line) {
                     $row=array();
                     foreach($line as $field=>$v) { $row[ucfirst($field)]=$v; }
+                    if ($row['Currency'] === 'IRR') {
+                        $row['CurrencyAmount'] = $row['Amount'];
+                        $row['Amount'] = (int) round($row['Amount']);
+                    }
                     $doc['Transactions'][]=$row;
                 }
+            } elseif ($key === 'debit' || $key === 'credit') {
+                $doc[ucfirst($key)] = (int) round($value);
             } elseif($key!=='number') { $doc[ucfirst($key)]=$value; }
         }
         if (self::$automaticReference) { $doc['Reference']=$doc['Number']; }
@@ -185,6 +191,14 @@ function fixture($fee=8470) {
     $subject->operations['payment_fee_expense_document:38166:2080:39054:trx-original']=array('status'=>'success','external_reference'=>'6070');
     return $subject;
 }
+// The API retains CurrencyAmount but rounds each posted IRR amount to a whole rial.
+function roundedRialFixture($fee, $ledgerAmount) {
+    $subject = fixture($fee);
+    $doc = HesabfaApi::$documents[6070];
+    $doc->Debit = $doc->Credit = $ledgerAmount;
+    foreach ($doc->Transactions as $line) { $line->Amount = $ledgerAmount; }
+    return $subject;
+}
 $checks=0;
 function verify($ok,$message) { global $checks; ++$checks; if(!$ok) { throw new RuntimeException($message); } }
 $date='2026-11-18 12:34:56';
@@ -229,6 +243,28 @@ $source=json_decode(HesabfaOperationRepository::$payments[0]['payment_plan'],tru
 $source['contact_code']='421';
 HesabfaOperationRepository::$payments[0]['payment_plan']=json_encode($source);
 verify($s->setOrder(38166,2,null,null,$date), 'Leading zero padding from Hesabfa does not change the gateway person');
+foreach (array(array(5912.5, 5913), array(5912.25, 5912)) as [$fee, $ledgerAmount]) {
+    $s = roundedRialFixture($fee, $ledgerAmount);
+    verify($s->setOrder(38166, 2, null, null, $date), 'A fee posted in whole rials can be reversed');
+    $reverse = HesabfaApi::$documents[10000];
+    verify($reverse->Debit === $ledgerAmount && $reverse->Credit === $ledgerAmount
+        && $reverse->Transactions[0]->Amount === $ledgerAmount && $reverse->Transactions[1]->Amount === $ledgerAmount
+        && $reverse->Transactions[0]->CurrencyAmount === $fee && $reverse->Transactions[1]->CurrencyAmount === $fee,
+        'The reversal mirrors the posted ledger and the original fractional currency amounts');
+    verify($s->setOrder(38166, 2, null, null, $date) && HesabfaApi::$writes === array('invoice', 'payment', 'reversal'),
+        'Retrying a rounded fee return reuses all three existing entries');
+}
+$s = roundedRialFixture(5912.5, 5913);
+HesabfaApi::$documents[6070]->Transactions[1]->CurrencyAmount = 5912.49;
+verify(!$s->setOrder(38166, 2, null, null, $date) && !HesabfaApi::$writes,
+    'An edited currency amount cannot authorize reversal of a rounded fee');
+$s = roundedRialFixture(5912.5, 5912);
+verify(!$s->setOrder(38166, 2, null, null, $date) && !HesabfaApi::$writes,
+    'A different whole rial cannot authorize the return even when the fractional amount matches');
+$s = roundedRialFixture(5912.5, 5913);
+HesabfaApi::$documents[6070]->Transactions[0]->Amount = 5912.5;
+verify(!$s->setOrder(38166, 2, null, null, $date) && !HesabfaApi::$writes,
+    'Every original line must agree with the posted ledger amount');
 $s=fixture(0);
 verify($s->setOrder(38166,2,null,null,$date) && HesabfaApi::$writes===array('invoice','payment'), 'A zero-fee order has no reversal');
 $s=fixture();

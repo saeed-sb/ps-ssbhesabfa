@@ -1,0 +1,51 @@
+{
+  "id": "consolidation-20261206",
+  "branches": [
+    {
+      "name": "fix/fractional-rial-installment-returns",
+      "sha": "67811b93a8ef1b2875216801d53fde897f532de9"
+    }
+  ],
+  "release": {
+    "repo": "ps-ssbhesabfa",
+    "previous_tag": "v2.3.59",
+    "code_files": [
+      "classes/HesabfaSecurity.php",
+      "classes/SsbHesabfaAdminToken.php",
+      "classes/traits/HesabfaJobTrait.php",
+      "classes/traits/HesabfaPaymentTrait.php",
+      "classes/traits/HesabfaReturnTrait.php"
+    ],
+    "root_files": [
+      {
+        "file": "ssbhesabfa.php",
+        "version": "2.3.59"
+      }
+    ],
+    "current_version": "2.3.59",
+    "version": "2.3.60",
+    "tag": "v2.3.60",
+    "package_name": "ssbhesabfa",
+    "format": "zip",
+    "asset": "ssbhesabfa-2.3.60.zip",
+    "prerelease": false,
+    "composer_install": true,
+    "module_root": "",
+    "module_version": "2.3.60",
+    "name": "ps-ssbhesabfa 2.3.60",
+    "notes": "Consolidates the current default branch and outstanding branch work into one published source.\n\nUpdated runtime files: classes/HesabfaSecurity.php, classes/SsbHesabfaAdminToken.php, classes/traits/HesabfaJobTrait.php, classes/traits/HesabfaPaymentTrait.php, classes/traits/HesabfaReturnTrait.php.\n\nValidation: 150 PHP files passed syntax validation; relevant isolated regression results are attached in validation.json. This release does not perform a production deployment."
+  },
+  "validation": {
+    "php_syntax_files": 150,
+    "php_syntax_failures": 0,
+    "passed_checks": [
+      "admin_post_csrf_native.php",
+      "installment_return.php",
+      "manual_payment_reconciliation.php",
+      "native_admin_token.php",
+      "payment_fee_expense.php",
+      "security_boundaries.php"
+    ],
+    "scope": "Isolated fixtures; native CSRF and form tests are read-only. No payment, carrier booking or SMS is used."
+  }
+}

@@ -86,7 +86,9 @@ trait HesabfaReturnTrait
                     $reversalKey = $this->buildOperationKey('payment_fee_reversal', array($idOrder, $payment['source_fee']));
                     $documentNumber = $this->saveInstallmentReturnWrite(
                         $reversalKey, 'payment_fee_reversal', $idOrder, $payment['reversal'],
-                        static function ($saved) use ($api) { return $api->documentSave($saved); }
+                        function ($saved) use ($api) {
+                            return $api->documentSave($this->installmentReversalPayload($saved));
+                        }
                     );
                     $this->checkInstallmentReversal($api, $documentNumber, $payment['reversal']);
                 }
@@ -181,27 +183,23 @@ trait HesabfaReturnTrait
                     array('expense_amount' => $receipt['fee'], 'expense_account_path' => $receipt['expense'],
                         'receivable_account_path' => $receipt['receivable'], 'receivable_contact_code' => $receipt['contact_code'] ?? null,
                         'currency' => $receipt['currency']),
-                    $receipt['date'], $receipt['reference']
-                ) !== 'exists') {
+                    $receipt['date'], $receipt['reference'], $document
+                ) !== 'exists' || !is_array($document)) {
                     throw new RuntimeException('سند کارمزد اصلی برای ثبت سند معکوس تأیید نشد.');
                 }
                 $sourceFee = (int) $feeOperation['external_reference'];
-                $document = $api->documentGet($sourceFee);
-                if (empty($document->Success)) {
-                    throw new RuntimeException('خواندن سند کارمزد اصلی کامل نشد.');
-                }
                 $description = sprintf('برگشت کارمزد درگاه پرداخت بابت سفارش %s، سند %d', $order->reference, $sourceFee);
                 $reversal = array(
                     'number' => 0, 'reference' => $sourceFee, 'date' => $date, 'description' => $description,
-                    'project' => $document->Result->Project ?? '', 'debit' => $receipt['fee'], 'credit' => $receipt['fee'], 'status' => 1,
+                    'project' => $document['Project'] ?? '', 'debit' => $document['Credit'], 'credit' => $document['Debit'], 'status' => 1,
                     'transactions' => array(),
                 );
-                foreach ($document->Result->Transactions as $line) {
+                foreach ($document['Transactions'] as $line) {
                     $values = array();
                     foreach (array('AccountPath', 'Info', 'Amount', 'CurrencyAmount', 'Currency', 'ContactCode', 'ProductCode', 'BankCode', 'CashCode', 'PettyCashCode') as $field) {
-                        $values[lcfirst($field)] = $line->{$field} ?? '';
+                        $values[lcfirst($field)] = $line[$field] ?? '';
                     }
-                    $values['type'] = 1 - (int) $line->Type;
+                    $values['type'] = 1 - (int) $line['Type'];
                     $values['description'] = $description;
                     $reversal['transactions'][] = $values;
                 }
@@ -305,6 +303,21 @@ trait HesabfaReturnTrait
             || !empty($line->Bank) || !empty($line->Cash) || !empty($line->PettyCash)) {
             throw new RuntimeException('حساب و کد شخص رسید برگشت با دریافت اصلی برابر نیست.');
         }
+    }
+
+    private function installmentReversalPayload(array $document)
+    {
+        // For IRR, Hesabfa takes CurrencyAmount from the submitted Amount, then rounds the ledger.
+        foreach ($document['transactions'] as $i => $line) {
+            $currencyAmount = $line['currencyAmount'];
+            if ($line['currency'] === 'IRR' && is_numeric($currencyAmount)
+                && (float) $currencyAmount !== (float) $line['amount']
+                && round((float) $currencyAmount) === (float) $line['amount']) {
+                $document['transactions'][$i]['amount'] = $currencyAmount;
+                $document[(int) $line['type'] === 0 ? 'debit' : 'credit'] = $currencyAmount;
+            }
+        }
+        return $document;
     }
 
     private function checkInstallmentReversal($api, $number, array $expected)
