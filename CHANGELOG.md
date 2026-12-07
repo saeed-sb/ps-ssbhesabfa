@@ -1,3 +1,8 @@
+## 2.3.61 - 2026-12-07
+
+- Include the narrowly scoped Apache access exception for the authenticated Hesabfa webhook in installable packages, so module replacement preserves incoming price and stock notifications.
+- Keep the webhook token, POST-only and request-password checks and inherited access restrictions for all other module files.
+
 ## 2.3.59 - 2026-11-30
 
 - Apply gateway contact receipts and full fee expenses to verified website installment orders, deposits and balance payments independently of Vendor Pay. Resolve the exact verified gateway, amount, reference, customer and shop before posting.

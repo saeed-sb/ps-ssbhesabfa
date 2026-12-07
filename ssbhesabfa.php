@@ -193,7 +193,7 @@ class Ssbhesabfa extends Module
     {
         $this->name = 'ssbhesabfa';
         $this->tab = 'billing_invoicing';
-        $this->version = '2.3.60';
+        $this->version = '2.3.61';
         $this->author = 'Saeed Sattar Beglou';
         $this->need_instance = 0;
 
