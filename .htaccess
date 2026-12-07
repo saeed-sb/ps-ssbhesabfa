@@ -1,0 +1,11 @@
+# Authenticated Hesabfa notification endpoint.
+# Keep all other module files subject to the parent access rules.
+<Files "ssbhesabfa-webhook.php">
+    <IfModule mod_authz_core.c>
+        Require all granted
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Allow from all
+    </IfModule>
+</Files>
