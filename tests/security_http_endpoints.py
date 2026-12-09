@@ -25,6 +25,13 @@ class Module {
 }
 function fixtureWrite() { file_put_contents(getenv('SSBH_HTTP_SIDE_EFFECTS'),'write'.PHP_EOL,FILE_APPEND); }
 class Ssbhesabfa { public static function addLegacyLog() { fixtureWrite(); } }
+class HesabfaWebhookChangeRepository {
+ public static function requestPull() {
+    if (isset($_GET['fixture_signal_unavailable'])) { return false; }
+    file_put_contents(getenv('SSBH_HTTP_SIDE_EFFECTS'), 'signal'.PHP_EOL, FILE_APPEND);
+    return true;
+ }
+}
 class FixtureModule { public $id=1,$active=true; public function processPendingHesabfaJobs($limit) { fixtureWrite(); return 0; } }
 '''
 
@@ -35,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='ssbh-http-') as temp:
     (temp / 'config').mkdir()
     (temp / 'config' / 'config.inc.php').write_text(BOOTSTRAP)
     (temp / 'init.php').write_text('<?php')
-    for name in ('ssbhesabfa-cron.php', 'ssbhesabfa-webhook.php', 'classes/HesabfaSecurity.php'):
+    for name in ('ssbhesabfa-cron.php', 'ssbhesabfa-webhook.php', 'classes/HesabfaSecurity.php', 'classes/HesabfaCronRunner.php'):
         shutil.copyfile(str(ROOT / name), str(module / name))
     side_effects = temp / 'effects'
     env = dict(os.environ, SSBH_HTTP_SIDE_EFFECTS=str(side_effects))
@@ -75,6 +82,10 @@ with tempfile.TemporaryDirectory(prefix='ssbh-http-') as temp:
             status, body = request('ssbhesabfa-cron.php?webhook_limit=0', headers=header)
             assert status == 200 and json.loads(body)['success'] is True
             assert side_effects.read_text().splitlines() == ['write'], 'Authorized cron did not run exactly once'
+            notification = json.dumps({'Password': 'expected'}).encode()
+            assert request('ssbhesabfa-webhook.php?token=expected', notification)[0] == 200
+            assert request('ssbhesabfa-webhook.php?token=expected&fixture_signal_unavailable=1', notification)[0] == 503
+            assert side_effects.read_text().splitlines() == ['write', 'signal'], 'Notification ran a worker or lost its signal'
             print('PASS: HTTP endpoints, 1000 invalid requests with zero DB logs, strict passwords, size/POST limits, header-only cron, disabled/multi-shop rejection')
         finally:
             server.terminate()

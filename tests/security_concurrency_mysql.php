@@ -45,13 +45,23 @@ require dirname(__DIR__).'/classes/services/HesabfaQueueService.php';
 require dirname(__DIR__).'/classes/traits/HesabfaInternalApiTrait.php';
 require dirname(__DIR__).'/upgrade/upgrade-2.3.35.php';
 require dirname(__DIR__).'/upgrade/upgrade-2.3.36.php';
+require_once dirname(__DIR__).'/classes/HesabfaWebhookChangeRepository.php';
+require dirname(__DIR__).'/upgrade/upgrade-2.3.62.php';
 class FixtureModule {
     public function l($v) { return $v; }
     public function isHesabfaSyncEnabled() { return true; }
     public function isHesabfaApiConfigured() { return true; }
 }
 function outboundWrite($id,$uuid) { Db::getInstance()->insert('outbox',array('logical_id'=>$id,'uuid'=>$uuid)); }
-function holdWorker($barrier) { if($barrier) { file_put_contents($barrier,'ready'); usleep(500000); } }
+function holdWorker($barrier) {
+    if (!$barrier) { return; }
+    file_put_contents($barrier, 'ready');
+    for ($i = 0; $i < 1500; $i++) {
+        if (is_file($barrier . '.release')) { return; }
+        usleep(10000);
+    }
+    throw new RuntimeException('Timed out waiting for parent contention checks');
+}
 class QueueFixture extends HesabfaQueueService {
     public $barrier;
     protected function executeJob(array $job,array $payload) {
@@ -75,6 +85,15 @@ if (isset($argv[1])) {
         $uuid=HesabfaRequestUniqueId::generate('invoice/savepayment',array('amount'=>100));
         holdWorker($barrier); outboundWrite('operation:'.$id,$uuid);
         check(HesabfaOperationRepository::finish($id,'success','done'),'Could not finish operation');
+    } elseif ($type==='webhook') {
+        check(HesabfaWebhookChangeRepository::acquireProcessingLock(), 'Worker could not acquire webhook lock');
+        try {
+            check(HesabfaWebhookChangeRepository::claimPull() === 0, 'First webhook worker received wrong cursor');
+            holdWorker($barrier);
+            check(HesabfaWebhookChangeRepository::finishPull(7, false), 'Webhook worker could not finish pull');
+        } finally {
+            HesabfaWebhookChangeRepository::releaseProcessingLock();
+        }
     } elseif ($type==='queue') {
         $service=new QueueFixture(new FixtureModule()); $service->barrier=$barrier;
         check($service->processRow(HesabfaJobRepository::getById($id)),'Child queue failed');
@@ -93,13 +112,15 @@ $db->execute('CREATE TABLE fixture_outbox (logical_id VARCHAR(191) NOT NULL, uui
 function spawn($type,$id) {
     $barrier=sys_get_temp_dir().'/ssbh-test-'.bin2hex(random_bytes(8));
     $process=proc_open(array(PHP_BINARY,'-d','display_errors=1','-d','disable_functions=',__FILE__,$type,(string)$id,$barrier),array(1=>array('pipe','w'),2=>array('pipe','w')),$pipes);
-    for ($i=0;$i<100&&!is_file($barrier);$i++) { usleep(10000); }
+    for ($i=0;$i<1000&&!is_file($barrier);$i++) { usleep(10000); }
     if (!is_file($barrier)) { throw new RuntimeException('Worker failed before taking lock: '.stream_get_contents($pipes[2])); }
     return array($process,$pipes,$barrier);
 }
 function joinWorker($worker) {
-    list($process,$pipes,$barrier)=$worker; $output=stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
-    foreach($pipes as $pipe) { fclose($pipe); } $exit=proc_close($process); unlink($barrier); check($exit===0,'Child failed: '.$output);
+    list($process,$pipes,$barrier)=$worker;
+    file_put_contents($barrier . '.release', 'done');
+    $output=stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+    foreach($pipes as $pipe) { fclose($pipe); } $exit=proc_close($process); unlink($barrier); unlink($barrier . '.release'); check($exit===0,'Child failed: '.$output);
 }
 $worker=spawn('operation','financial-key');
 check(!HesabfaOperationRepository::start('financial-key','invoice_payment','Order',1),'Two processes owned one financial write');
@@ -183,4 +204,38 @@ check(!HesabfaOperationRepository::start('missing-id-reference','invoice_save','
 $db->execute('INSERT INTO fixture_ssb_hesabfa_operation (operation_key,operation_type,status,attempts,date_add,date_upd) VALUES ("legacy36","invoice_payment","failed",1,NOW(),NOW())');
 check(upgrade_module_2_3_36((object)array('id'=>1)), '2.3.36 migration failed');
 check(HesabfaOperationRepository::getByKey('legacy36')['status']==='needs_attention', '2.3.35-to-2.3.36 migration did not quarantine ID-less write');
+// Simulate an installation whose older migration already scheduled an uncertain write.
+$legacyJob = HesabfaJobRepository::enqueue('sync_product', array('id_product'=>19), 'Product', 19);
+$legacyWrite = HesabfaInternalApiRequestRepository::create('fixture', 'documentSave', array('amount'=>2), 'pending', 'Order', 20);
+$legacyRead = HesabfaInternalApiRequestRepository::create('fixture', 'itemGet', array('Code'=>1), 'pending', 'Product', 21);
+$db->execute('UPDATE fixture_ssb_hesabfa_job SET status="failed", attempts=1 WHERE id_ssb_hesabfa_job=' . (int)$legacyJob);
+$db->execute('UPDATE fixture_ssb_hesabfa_api_request SET status="retry_wait", attempts=1 WHERE id_ssb_hesabfa_api_request=' . (int)$legacyWrite);
+$db->execute('UPDATE fixture_ssb_hesabfa_api_request SET status="failed", attempts=1 WHERE id_ssb_hesabfa_api_request=' . (int)$legacyRead);
+$db->execute('DROP TABLE fixture_ssb_hesabfa_webhook_signal');
+check(upgrade_module_2_3_62(new FixtureModule()), 'Forward migration failed');
+check(upgrade_module_2_3_62(new FixtureModule()), 'Repeated forward migration failed');
+foreach (array(HesabfaJobRepository::getById($legacyJob), HesabfaInternalApiRequestRepository::getById($legacyWrite)) as $uncertain) {
+    check($uncertain['status'] === 'duplicate_check' && $uncertain['last_error_code'] === HesabfaLegacyQueueMigration::ERROR_CODE
+        && $uncertain['next_run_at'] === null, 'Forward migration left an ambiguous write runnable');
+}
+check(HesabfaInternalApiRequestRepository::getById($legacyRead)['status'] === 'retry_wait', 'Read-only request was not scheduled');
+
+// Duplicate notifications collapse into one durable row. A signal arriving mid-pull must survive.
+check(HesabfaWebhookChangeRepository::requestPull() && HesabfaWebhookChangeRepository::requestPull(), 'Signal write failed');
+check((int)$db->getValue('SELECT COUNT(*) FROM fixture_ssb_hesabfa_webhook_signal', false) === 1, 'Duplicate signals grew the queue');
+$worker = spawn('webhook', 0);
+check(!HesabfaWebhookChangeRepository::acquireProcessingLock(), 'Second connection acquired the webhook lock');
+check(HesabfaWebhookChangeRepository::requestPull(), 'Could not signal while a worker held the lock');
+joinWorker($worker);
+check(HesabfaWebhookChangeRepository::acquireProcessingLock(), 'Worker kept the lock after exit');
+try {
+    check(HesabfaWebhookChangeRepository::claimPull() === null, 'Notification ignored cooldown');
+    $db->execute('UPDATE fixture_ssb_hesabfa_webhook_signal SET next_pull_at=NULL WHERE id=1');
+    check(HesabfaWebhookChangeRepository::claimPull() === 7, 'Notification or stored cursor lost across concurrent completion');
+    check(HesabfaWebhookChangeRepository::finishPull(7, false), 'Could not consume follow-up signal');
+    $db->execute('UPDATE fixture_ssb_hesabfa_webhook_signal SET next_pull_at=NULL WHERE id=1');
+    check(HesabfaWebhookChangeRepository::claimPull() === null, 'Consumed signal was pulled again');
+} finally {
+    HesabfaWebhookChangeRepository::releaseProcessingLock();
+}
 echo "PASS: real MySQL cross-process financial/queue locks, atomic claims, stale snapshots, safe merges, persisted retries/expiry, persistence failure, legacy migration\n";

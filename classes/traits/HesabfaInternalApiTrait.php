@@ -1,5 +1,7 @@
 <?php
 
+require_once dirname(__DIR__) . '/HesabfaLegacyQueueMigration.php';
+
 trait HesabfaInternalApiTrait
 {
     public function callInternalApi($method, array $arguments = array(), array $options = array())
@@ -336,6 +338,11 @@ trait HesabfaInternalApiTrait
             return array('success' => false, 'message' => $this->l('This internal API request requires a new operation before it can run again.'));
         }
 
+        if (HesabfaLegacyQueueMigration::requiresReconciliation($request)) {
+            HesabfaInternalApiRequestRepository::markOutcome((int) $idRequest, HesabfaRetryPolicy::STATUS_DUPLICATE_CHECK,
+                HesabfaLegacyQueueMigration::MESSAGE, HesabfaLegacyQueueMigration::ERROR_CODE);
+            return array('success' => false, 'message' => $this->l('Request requires reconciliation.'));
+        }
         $payload = json_decode($request['payload'], true);
         if (!is_array($payload)) {
             $payload = array();

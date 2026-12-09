@@ -3,6 +3,8 @@ if (!defined('_PS_VERSION_')) {
     exit;
 }
 
+require_once dirname(__DIR__) . '/HesabfaLegacyQueueMigration.php';
+
 class HesabfaQueueService
 {
     protected $module;
@@ -24,7 +26,7 @@ class HesabfaQueueService
         return $processed;
     }
 
-    public function processSingle($idJob)
+    public function processSingle($idJob, ?array $allowedJobTypes = null)
     {
         $job = HesabfaJobRepository::getById($idJob);
         if (!$job) {
@@ -35,7 +37,7 @@ class HesabfaQueueService
             return array('success' => false, 'message' => $this->module->l('This job is not eligible for direct execution.'));
         }
 
-        $ok = $this->processRow($job);
+        $ok = $this->processRow($job, $allowedJobTypes);
         $updated = HesabfaJobRepository::getById($idJob);
         return array(
             'success' => (bool) $ok,
@@ -46,7 +48,7 @@ class HesabfaQueueService
         );
     }
 
-    public function processRow(array $job)
+    public function processRow(array $job, ?array $allowedJobTypes = null)
     {
         if (!HesabfaSecurity::isOperational()) { return false; }
         $scope = HesabfaJobRepository::lockScope($job['job_type'], $job['object_type'], $job['object_id']);
@@ -55,6 +57,9 @@ class HesabfaQueueService
             $fresh = HesabfaJobRepository::getById((int)$job['id_ssb_hesabfa_job']);
             if (!$fresh || !in_array($fresh['status'], array('pending','retry_wait'), true)
                 || HesabfaJobRepository::hasEarlierUnfinished($fresh)) { return false; }
+            if ($allowedJobTypes !== null && !in_array($fresh['job_type'], $allowedJobTypes, true)) {
+                throw new DomainException('This job type cannot be executed by this tool.');
+            }
             return $this->processOwnedRow($fresh);
         } finally { HesabfaLock::release($scope); }
     }
@@ -62,6 +67,10 @@ class HesabfaQueueService
     protected function processOwnedRow(array $job)
     {
         $id = (int) $job['id_ssb_hesabfa_job'];
+        if (HesabfaLegacyQueueMigration::requiresReconciliation($job)) {
+            HesabfaJobRepository::markDuplicateCheck($id, HesabfaLegacyQueueMigration::MESSAGE, HesabfaLegacyQueueMigration::ERROR_CODE);
+            return false;
+        }
         $payload = json_decode($job['payload'], true);
         if (!is_array($payload)) {
             $payload = array();
@@ -247,15 +256,27 @@ class HesabfaQueueService
                 }
                 return $ok;
             case 'delete_product_item':
-                $response = (new HesabfaApi())->itemDelete((int) $payload['hesabfa_code']);
-                $ok = (bool) $response->Success;
-                if ($ok && !empty($payload['mapping_id'])) {
-                    $mapping = new HesabfaModel((int) $payload['mapping_id']);
-                    if (Validate::isLoadedObject($mapping)) {
-                        $mapping->delete();
+                return $this->module->withProductSyncLock($payload['id_product'], function () use ($payload) {
+                    $product = (int) $payload['id_product'];
+                    $attribute = (int) $payload['id_product_attribute'];
+                    $code = (int) $payload['hesabfa_code'];
+                    $mapping = HesabfaMappingRepository::getProductMappingRow($product, $attribute);
+                    if (!$mapping || (int) $mapping['id_ssb_hesabfa'] !== (int) $payload['mapping_id']
+                        || (int) $mapping['id_hesabfa'] !== $code) {
+                        return HesabfaProductMappingService::bindingChanged($code);
                     }
-                }
-                return $ok;
+                    $api = new HesabfaApi();
+                    if (!HesabfaProductMappingService::verifyBindings($api, array($code => array($product, $attribute)))) {
+                        return false;
+                    }
+                    $response = $api->itemDelete($code);
+                    if (empty($response->Success)) {
+                        return false;
+                    }
+                    return Db::getInstance()->delete('ssb_hesabfa', 'id_ssb_hesabfa = ' . (int) $payload['mapping_id']
+                        . ' AND obj_type = "product" AND id_ps = ' . $product . ' AND id_ps_attribute = ' . $attribute
+                        . ' AND id_hesabfa = ' . $code);
+                });
             default:
                 throw new Exception('Unsupported job type: ' . $job['job_type']);
         }

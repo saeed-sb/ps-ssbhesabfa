@@ -82,6 +82,15 @@ function freshSubject() {
     return $s;
 }
 function check($ok, $label) { if (!$ok) { throw new RuntimeException($label); } echo 'PASS: ', $label, "\n"; }
+foreach (array(null, '', '   ', array()) as $invalidReference) {
+    $s = freshSubject();
+    $s->operations = array();
+    Tools::$values['SSBHESABFA_MANUAL_TRANSACTION_NUMBER'] = $invalidReference;
+    $first = $s->submit();
+    $retry = $s->submit();
+    check(!$first['success'] && !$retry['success'] && !$s->operations && !HesabfaApi::$writes,
+        'An invalid or absent bank reference cannot start a payment or fee operation');
+}
 $s = freshSubject(); $r = $s->submit();
 check($r['success'] && HesabfaApi::$writes === array('payment', 'income'), 'Deleted receipt and income document are restored once');
 check($s->operations['manual_invoice_payment']['external_reference'] === 'receipt:7001' && $s->operations['manual_payment_fee_income_document']['external_reference'] === 9001, 'Exact external receipt and document numbers are retained');

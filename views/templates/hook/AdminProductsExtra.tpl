@@ -36,7 +36,7 @@
 {/if}
 <div class="alert alert-info" role="alert">
     <i class="material-icons">help</i>
-    <p class="alert-text">{l s='If this product already exists in Hesabfa, enter its item code below. Clear a field and save to remove only the local mapping.' mod='ssbhesabfa'}</p>
+    <p class="alert-text">{l s='Enter the Hesabfa item code whose tag identifies this product or combination. Leave the field empty to keep the current mapping.' mod='ssbhesabfa'}</p>
 </div>
 
 <div class="row">

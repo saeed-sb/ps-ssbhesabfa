@@ -48,6 +48,9 @@ if (!HesabfaSecurity::validWebhookBody($body, Configuration::get('SSBHESABFA_WEB
 }
 $ssbHesabfa = Module::getInstanceByName('ssbhesabfa');
 if (!$ssbHesabfa || !$ssbHesabfa->active) { http_response_code(503); exit('Module unavailable.'); }
-Ssbhesabfa::addLegacyLog('Authenticated webhook notification received.', 1, null, 'Webhook', null, true);
-require_once __DIR__ . '/classes/HesabfaWebhook.php';
-new HesabfaWebhook();
+// One durable signal per installation. The scheduler owns all provider reads and journal writes.
+if (!HesabfaWebhookChangeRepository::requestPull()) {
+    http_response_code(503);
+    exit('Notification could not be queued.');
+}
+http_response_code(200);

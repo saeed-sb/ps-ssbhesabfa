@@ -1,3 +1,11 @@
+## 2.3.62 - 2026-12-09
+
+- Restrict product mapping edits to Sync editors, verify the corresponding Hesabfa item before writes and deletions, and bind mismatch approvals to the original scan.
+- Render provider errors as bounded plain text in back-office alerts. Require a bank transaction reference for manual bank payments and reuse it on retry.
+- Restrict MCP queue execution to known synchronization jobs and declare its financial write effects.
+- Coalesce incoming webhook notifications, limit pulls and journal processing in cron, and retain the cursor on invalid responses.
+- Move ambiguous legacy writes to duplicate review during upgrade and guard both workers before replay.
+
 ## 2.3.61 - 2026-12-07
 
 - Include the narrowly scoped Apache access exception for the authenticated Hesabfa webhook in installable packages, so module replacement preserves incoming price and stock notifications.

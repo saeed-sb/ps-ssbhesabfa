@@ -22,6 +22,11 @@ class HesabfaProductMappingService
             'removed' => false,
         );
 
+        // Product editors may save ordinary product changes without Sync privileges.
+        // Mapping fields from such requests have no authority.
+        if (!$this->module->canAdminAction('Sync', 'edit')) {
+            return $result;
+        }
         $this->processField($result, (int) $idProduct, 0, 'ssbhesabfa_hesabfa_item_code_0', $this->module->l('Base product', 'ssbhesabfa'));
 
         if ($product->hasAttributes() > 0) {
@@ -87,13 +92,76 @@ class HesabfaProductMappingService
             return;
         }
 
-        if (!HesabfaMappingRepository::upsert('product', (int) $idProduct, $code, (int) $idAttribute)) {
+        if (!self::verifyBindings(new HesabfaApi(), array($code => array((int) $idProduct, (int) $idAttribute)))) {
+            $result['success'] = false;
+            $result['errors'][] = sprintf($this->module->l('Could not verify that Hesabfa item %1$s belongs to %2$s. Check the item tag and connection.', 'ssbhesabfa'), $code, $label);
+            return;
+        }
+
+        $saved = $this->module->withProductSyncLock($idProduct, function () use ($idProduct, $idAttribute, $current, $code) {
+            return HesabfaMappingRepository::claimProductMapping($idProduct, $idAttribute, $current, $code);
+        });
+        if (!$saved) {
             $result['success'] = false;
             $result['errors'][] = sprintf($this->module->l('Could not save the Hesabfa mapping for %s.', 'ssbhesabfa'), $label);
             return;
         }
 
+        Ssbhesabfa::addModuleLog('Product mapping verified and changed from ' . ($current ? (int) $current['id_hesabfa'] : 0) . ' to ' . $code . '.', 'INFO', null, 'Product', $idProduct . '-' . $idAttribute);
         $result['messages'][] = sprintf($this->module->l('The Hesabfa mapping for %s was saved.', 'ssbhesabfa'), $label);
+    }
+
+    public static function productIdentity($tag)
+    {
+        $data = is_string($tag) ? json_decode($tag, true) : null;
+        if (!is_array($data) || !isset($data['id_product'])) {
+            return false;
+        }
+        $product = $data['id_product'];
+        $attribute = array_key_exists('id_attribute', $data) ? $data['id_attribute'] : 0;
+        foreach (array($product, $attribute) as $value) {
+            if ((!is_int($value) && !is_string($value)) || !ctype_digit((string) $value)
+                || ltrim((string) $value, '0') !== ltrim((string) (int) $value, '0')) {
+                return false;
+            }
+        }
+        return (int) $product > 0 ? array((int) $product, (int) $attribute) : false;
+    }
+
+    // Numeric mapping codes in PrestaShop may be zero-padded by Hesabfa.
+    public static function verifyBindings($api, array $expected, array $remoteIds = array())
+    {
+        if (!$expected) {
+            return true;
+        }
+        $response = $api->itemGetItemsByCodes(array_keys($expected), true);
+        if (!is_object($response) || empty($response->Success)) {
+            return false;
+        }
+        if (!isset($response->Result->List) || !is_array($response->Result->List)) {
+            return self::bindingChanged(key($expected));
+        }
+        foreach ($response->Result->List as $remote) {
+            if (!isset($remote->Code) || (!is_string($remote->Code) && !is_int($remote->Code)) || !ctype_digit((string) $remote->Code)) {
+                return self::bindingChanged(key($expected));
+            }
+            $code = (int) $remote->Code;
+            if (!isset($expected[$code])
+                || (isset($remoteIds[$code]) && (!isset($remote->Id) || (string) $remote->Id !== $remoteIds[$code]))
+                || self::productIdentity(isset($remote->Tag) ? $remote->Tag : null) !== $expected[$code]) {
+                return self::bindingChanged($code);
+            }
+            unset($expected[$code]);
+        }
+        return !$expected || self::bindingChanged(key($expected));
+    }
+
+    public static function bindingChanged($code)
+    {
+        $message = 'Product mapping could not be verified. Review the local mapping and remote item tag for code ' . (int) $code . '.';
+        HesabfaApiResponse::normalize((object) array('Success' => false, 'ErrorCode' => 'PRODUCT_MAPPING_REVIEW_REQUIRED', 'ErrorMessage' => $message));
+        Ssbhesabfa::addModuleLog($message, 'WARNING', 'PRODUCT_MAPPING_REVIEW_REQUIRED', 'Product', null);
+        return false;
     }
 
     protected function normalizeDigits($value)

@@ -434,6 +434,21 @@ trait HesabfaSyncTrait
         }
 
         $hesabfa = new HesabfaApi();
+        $expected = array();
+        foreach ($items as $item) {
+            if (empty($item['Code'])) {
+                continue;
+            }
+            $code = (int) $item['Code'];
+            $identity = HesabfaProductMappingService::productIdentity($item['Tag']);
+            if (!$identity || isset($expected[$code])) {
+                return HesabfaProductMappingService::bindingChanged($code);
+            }
+            $expected[$code] = $identity;
+        }
+        if (!HesabfaProductMappingService::verifyBindings($hesabfa, $expected)) {
+            return false;
+        }
         $response = $hesabfa->itemBatchSave($items);
 
         if (!is_object($response) || empty($response->Success) || !isset($response->Result) || !is_array($response->Result)) {
@@ -539,6 +554,19 @@ trait HesabfaSyncTrait
             'id_product' => $idProduct,
             'id_attribute' => $idAttribute,
         );
+    }
+
+    public function withProductSyncLock($idProduct, callable $operation)
+    {
+        $locks = $this->acquireProductSyncLocks(array((int) $idProduct));
+        if ($locks === false) {
+            return false;
+        }
+        try {
+            return $operation();
+        } finally {
+            $this->releaseProductSyncLocks($locks);
+        }
     }
 
     private function acquireProductSyncLocks(array $idProducts)
@@ -845,6 +873,7 @@ trait HesabfaSyncTrait
         }
 
         $items = array();
+        $expected = array();
         $lastProcessedProductId = 0;
 
         foreach ($products as $item) {
@@ -859,6 +888,11 @@ trait HesabfaSyncTrait
                     $quantity = StockAvailable::getQuantityAvailableByProduct($item['id_product']);
 
                     if (is_object($product) && is_object($obj) && $quantity > 0 && $product->price > 0) {
+                        $code = (int) $obj->id_hesabfa;
+                        if ($code <= 0 || isset($expected[$code])) {
+                            return $this->l('Conflicting product mapping. Review the item codes before setting opening quantities.');
+                        }
+                        $expected[$code] = array((int) $item['id_product'], 0);
                         array_push($items, array(
                             'Code' => $obj->id_hesabfa,
                             'Quantity' => $quantity,
@@ -877,6 +911,11 @@ trait HesabfaSyncTrait
                         $quantity = StockAvailable::getQuantityAvailableByProduct($item['id_product'], $combination['id_product_attribute']);
 
                         if (is_object($obj) && $quantity > 0 && $product->price + $combination['price'] > 0) {
+                            $code = (int) $obj->id_hesabfa;
+                            if ($code <= 0 || isset($expected[$code])) {
+                                return $this->l('Conflicting product mapping. Review the item codes before setting opening quantities.');
+                            }
+                            $expected[$code] = array((int) $item['id_product'], (int) $combination['id_product_attribute']);
                             array_push($items, array(
                                 'Code' => $obj->id_hesabfa,
                                 'Quantity' => $quantity,
@@ -888,15 +927,15 @@ trait HesabfaSyncTrait
             }
         }
 
-        if ($lastProcessedProductId > 0) {
-            Configuration::updateValue('SSBHESABFA_OPENING_PRODUCTS_LAST_ID', $lastProcessedProductId);
-        }
-
         //call API when at least one product exists
         if (!empty($items)) {
             $hesabfa = new HesabfaApi();
+            if (!HesabfaProductMappingService::verifyBindings($hesabfa, $expected)) {
+                return $this->l('Could not verify the mapped items before setting opening quantities.');
+            }
             $response = $hesabfa->itemUpdateOpeningQuantity($items);
             if ($response->Success) {
+                Configuration::updateValue('SSBHESABFA_OPENING_PRODUCTS_LAST_ID', $lastProcessedProductId);
                 $msg = 'Opening quantity was added successfully.';
                 self::addLegacyLog($msg, 1, null, 'Product', null, true);
 
@@ -908,6 +947,7 @@ trait HesabfaSyncTrait
                 return $msg . ' Error Code: ' . $response->ErrorCode;
             }
         } else {
+            Configuration::updateValue('SSBHESABFA_OPENING_PRODUCTS_LAST_ID', $lastProcessedProductId);
             $msg = 'No product is available for opening quantity sync.';
             self::addLegacyLog($msg, 2, null, 'Product', null, true);
 

@@ -31,6 +31,9 @@
  */
 
 
+$query = 'DROP TABLE IF EXISTS `' . _DB_PREFIX_ . 'ssb_hesabfa_webhook_signal`';
+if (!Db::getInstance()->execute($query)) { return false; }
+
 $query = 'DROP TABLE IF EXISTS `' . _DB_PREFIX_ . 'ssb_hesabfa_webhook_change`';
 if (!Db::getInstance()->execute($query)) { return false; }
 $query = 'DROP TABLE IF EXISTS `' . _DB_PREFIX_ . 'ssb_hesabfa_rate_limit`';

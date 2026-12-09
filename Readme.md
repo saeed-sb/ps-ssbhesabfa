@@ -155,7 +155,7 @@ Payment and accounting-document descriptions support these placeholders:
 
 ## Webhook synchronization
 
-When valid API settings are saved, the module registers its webhook URL and password with Hesabfa.
+When valid API settings are saved, the module registers its webhook URL and password with Hesabfa. From 2.3.62, an authenticated notification records a durable request to check for changes. Repeated notifications share that request. The next queue cron run fetches a bounded page and processes the journal. Keep automatic synchronization enabled and schedule the cron with a nonzero webhook limit for automatic price and stock updates. Notifications received while the scheduler is paused remain pending.
 
 Webhook processing includes:
 
@@ -283,7 +283,7 @@ Version 2.3.29 declares the module as MCP-compatible and exposes seven focused t
 | `hesabfa_get_job` | Reads one job and its sanitized payload and error details |
 | `hesabfa_list_issues` | Lists open, retrying, or resolved follow-up issues |
 | `hesabfa_queue_sync` | Validates a PrestaShop object and queues a product, customer, address, order, or payment synchronization |
-| `hesabfa_process_job` | Executes one eligible pending/retry job and may create or update data in Hesabfa |
+| `hesabfa_process_job` | Runs eligible product, customer, address, order, payment and shipment sync jobs. May update local or remote records and post financial transactions. Deletion and unknown job types are refused. |
 
 The tools never return Hesabfa API keys, login tokens, passwords, webhook secrets, or cron tokens. They reuse the module's existing validation, mapping, queue, retry, rate-limit, and request-UUID services instead of exposing an unrestricted Hesabfa API proxy.
 
@@ -297,7 +297,7 @@ MCP discovery requires PrestaShop MCP Server and its dependencies. MCP execution
 - PHP cURL and JSON extensions.
 - Database permission to create and update the module tables during installation or upgrade.
 - A public HTTPS store URL for webhook synchronization.
-- A cron service or scheduler when queued execution is enabled.
+- A cron service or scheduler for automatic inbound webhook synchronization and queued execution.
 
 ## Installation
 

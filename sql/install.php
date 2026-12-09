@@ -212,4 +212,5 @@ $query = 'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . 'ssb_hesabfa_webhook_cha
 ) ENGINE=' . _MYSQL_ENGINE_ . ' DEFAULT CHARSET=utf8;';
 if (!Db::getInstance()->execute($query)) return false;
 
-return true;
+require_once dirname(__DIR__) . '/classes/HesabfaWebhookChangeRepository.php';
+return HesabfaWebhookChangeRepository::installPullSignal();

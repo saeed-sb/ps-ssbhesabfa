@@ -25,7 +25,7 @@ class HesabfaCronRunner
         if ($webhookLimit > 0 && Configuration::get('SSBHESABFA_SYNC_ENABLED')) {
             require_once __DIR__ . '/HesabfaWebhook.php';
             $webhookHandler = new HesabfaWebhook(false);
-            $webhook = (new HesabfaWebhookService($webhookHandler))->processPendingOnly($webhookLimit);
+            $webhook = (new HesabfaWebhookService($webhookHandler))->runScheduled($webhookLimit);
         }
 
         return array(

@@ -2,12 +2,71 @@
 if (!defined('_PS_VERSION_')) { exit; }
 class HesabfaWebhookChangeRepository
 {
-    const PROCESSING_LOCK_NAME = 'ssbhesabfa_webhook_processing';
+    public static function installPullSignal()
+    {
+        return Db::getInstance()->execute(
+            'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . 'ssb_hesabfa_webhook_signal` (
+                `id` tinyint UNSIGNED NOT NULL PRIMARY KEY,
+                `state` tinyint UNSIGNED NOT NULL DEFAULT 1,
+                `stored_through` int UNSIGNED NOT NULL DEFAULT 0,
+                `next_pull_at` datetime DEFAULT NULL
+            ) ENGINE=' . _MYSQL_ENGINE_ . ' DEFAULT CHARSET=utf8'
+        );
+    }
+
+    public static function requestPull()
+    {
+        return Db::getInstance()->execute('INSERT INTO `' . _DB_PREFIX_ . 'ssb_hesabfa_webhook_signal` '
+            . '(`id`, `state`) VALUES (1, 1) ON DUPLICATE KEY UPDATE `state`=1');
+    }
+
+    // Called under the processing lock. A crashed worker leaves state=2, eligible for retry.
+    public static function claimPull($manual = false)
+    {
+        $db = Db::getInstance();
+        if (!$db->execute('UPDATE `' . _DB_PREFIX_ . 'ssb_hesabfa_webhook_signal` '
+            . 'SET `state`=2, `next_pull_at`=DATE_ADD(NOW(), INTERVAL 10 SECOND) '
+            . 'WHERE `id`=1 AND `state`>0'
+            . ($manual ? '' : ' AND (`next_pull_at` IS NULL OR `next_pull_at`<=NOW())'), false)) {
+            throw new Exception('Could not claim the Hesabfa notification.');
+        }
+        if (!$db->Affected_Rows()) {
+            return null;
+        }
+        $cursor = $db->getValue('SELECT `stored_through` FROM `' . _DB_PREFIX_ . 'ssb_hesabfa_webhook_signal` WHERE `id`=1', false);
+        if ($cursor === false || $cursor === null) {
+            throw new Exception('Could not read the Hesabfa notification cursor.');
+        }
+        return (int) $cursor;
+    }
+
+    public static function finishPull($lastStored, $checkAgain)
+    {
+        // A notification received during the network call has set state back to 1.
+        return Db::getInstance()->execute('UPDATE `' . _DB_PREFIX_ . 'ssb_hesabfa_webhook_signal` '
+            . 'SET `stored_through`=GREATEST(`stored_through`,' . (int) $lastStored . '), '
+            . '`state`=IF(`state`=1 OR ' . (int) (bool) $checkAgain . '=1,1,0) WHERE `id`=1');
+    }
+
+    public static function journalAtCapacity()
+    {
+        $rows = Db::getInstance()->executeS('SELECT `change_id` FROM `' . _DB_PREFIX_ . 'ssb_hesabfa_webhook_change` '
+            . 'WHERE `status` IN ("pending","failed","running") LIMIT 1999,1', true, false);
+        if (!is_array($rows)) {
+            throw new Exception('Could not check the webhook journal capacity.');
+        }
+        return !empty($rows);
+    }
+
+    private static function processingLockName()
+    {
+        return 'ssbh:hook:' . sha1(_DB_NAME_ . ':' . _DB_PREFIX_);
+    }
 
     public static function acquireProcessingLock()
     {
         $rows = Db::getInstance()->executeS(
-            'SELECT GET_LOCK("' . self::PROCESSING_LOCK_NAME . '", 0) AS acquired'
+            'SELECT GET_LOCK("' . self::processingLockName() . '", 0) AS acquired'
         , true, false);
 
         return is_array($rows)
@@ -18,7 +77,7 @@ class HesabfaWebhookChangeRepository
     public static function releaseProcessingLock()
     {
         Db::getInstance()->executeS(
-            'SELECT RELEASE_LOCK("' . self::PROCESSING_LOCK_NAME . '") AS released', true, false
+            'SELECT RELEASE_LOCK("' . self::processingLockName() . '") AS released', true, false
         );
     }
 

@@ -190,7 +190,7 @@ class HesabfaApi
      * Fetch every requested item before callers apply invoice stock changes.
      * GetItems defaults to ten rows, so both batch size and pagination are explicit.
      */
-    public function itemGetItemsByCodes($codes)
+    public function itemGetItemsByCodes($codes, $numericMappingCodes = false)
     {
         $codes = array_values(array_unique(array_filter(
             array_map('trim', array_map('strval', (array) $codes)),
@@ -198,7 +198,16 @@ class HesabfaApi
         )));
         $items = array();
 
-        foreach (array_chunk($codes, 100) as $batch) {
+        foreach (array_chunk($codes, $numericMappingCodes ? 50 : 100) as $batch) {
+            // Local object mappings store integers; Hesabfa also returns six-digit
+            // display codes. Include both spellings for exact-string API filters.
+            $filterCodes = $batch;
+            if ($numericMappingCodes) {
+                foreach ($batch as $code) {
+                    $filterCodes[] = str_pad($code, 6, '0', STR_PAD_LEFT);
+                }
+                $filterCodes = array_values(array_unique($filterCodes));
+            }
             $skip = 0;
             $expectedCount = null;
             $batchItems = array();
@@ -209,7 +218,7 @@ class HesabfaApi
                     'Filters' => array(array(
                         'Property' => 'Code',
                         'Operator' => 'in',
-                        'Value' => $batch,
+                        'Value' => $filterCodes,
                     )),
                 ));
                 if (!is_object($response) || empty($response->Success)) {
@@ -232,12 +241,16 @@ class HesabfaApi
                 $expectedCount = $total;
 
                 foreach ($response->Result->List as $item) {
-                    if (!is_object($item) || !isset($item->Code)
-                        || !in_array((string) $item->Code, $batch, true)
-                        || isset($batchItems['code:' . (string) $item->Code])) {
+                    $code = is_object($item) && isset($item->Code) && (is_int($item->Code) || is_string($item->Code))
+                        ? (string) $item->Code : '';
+                    if ($numericMappingCodes && ctype_digit($code)) {
+                        $code = ltrim($code, '0');
+                    }
+                    if ($code === '' || !in_array($code, $batch, true)
+                        || isset($batchItems['code:' . $code])) {
                         return $this->incompleteItemListResponse();
                     }
-                    $batchItems['code:' . (string) $item->Code] = $item;
+                    $batchItems['code:' . $code] = $item;
                 }
                 $skip += $pageCount;
             } while ($skip < $expectedCount);

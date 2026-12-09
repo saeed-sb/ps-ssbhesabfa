@@ -160,6 +160,29 @@ class HesabfaMappingRepository
         return is_array($row) ? $row : null;
     }
 
+    public static function claimProductMapping($idProduct, $idAttribute, $expected, $newCode)
+    {
+        $conflict = self::getProductMappingByHesabfaCode($newCode);
+        if ($conflict && (!$expected || (int) $conflict['id_ssb_hesabfa'] !== (int) $expected['id_ssb_hesabfa'])) {
+            return false;
+        }
+        $db = Db::getInstance();
+        if ($expected) {
+            $where = 'id_ssb_hesabfa = ' . (int) $expected['id_ssb_hesabfa'] . ' AND obj_type = "product"'
+                . ' AND id_ps = ' . (int) $idProduct . ' AND id_ps_attribute = ' . (int) $idAttribute
+                . ' AND id_hesabfa = ' . (int) $expected['id_hesabfa'];
+            $ok = $db->update('ssb_hesabfa', array('id_hesabfa' => (int) $newCode), $where) && $db->Affected_Rows() === 1;
+        } else {
+            $ok = $db->insert('ssb_hesabfa', array('obj_type' => 'product', 'id_ps' => (int) $idProduct,
+                'id_ps_attribute' => (int) $idAttribute, 'id_hesabfa' => (int) $newCode), false, true, Db::INSERT_IGNORE)
+                && $db->Affected_Rows() === 1;
+        }
+        if ($ok && self::isProductReferenceSyncEnabled() && !self::syncProductReference($idProduct, $idAttribute, $newCode)) {
+            self::logProductReferenceSyncFailure($idProduct, $idAttribute, $newCode);
+        }
+        return $ok;
+    }
+
     public static function updateHesabfaCode($idMapping, $hesabfaCode)
     {
         $idMapping = (int) $idMapping;

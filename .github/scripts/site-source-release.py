@@ -39,6 +39,12 @@ LOCAL_TESTS['ssbhesabfa'].append(['php', 'tests/invoice_payment_target.php'])
 LOCAL_TESTS['ssbhesabfa'].append(['php', 'tests/installment_return.php'])
 LOCAL_TESTS['ssbhesabfa'].append(['php', 'tests/invoice_stock_history.php'])
 LOCAL_TESTS['ssbhesabfa'].append(['php', 'tests/invoice_stock_only.php'])
+LOCAL_TESTS['ssbhesabfa'].extend([
+    ['php', 'tests/product_mapping_authority.php'],
+    ['php', 'tests/legacy_queue_upgrade.php'],
+    ['php', 'tests/mcp_job_policy.php'],
+    ['php', 'tests/webhook_pull_limits.php'],
+])
 
 DOWNLOAD_HOSTS = {
     'release-assets.githubusercontent.com', 'objects.githubusercontent.com',

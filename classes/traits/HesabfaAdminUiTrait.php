@@ -272,15 +272,53 @@ trait HesabfaAdminUiTrait
         return (int) $idProduct . '-' . (int) $idAttribute . '-' . (int) $currentCode . '-' . (int) $proposedCode;
     }
 
-    protected function dismissHesabfaItemCodeMismatch($idProduct, $idAttribute, $currentCode, $newCode)
+    private function mismatchScanKey()
     {
-        $idProduct = (int) $idProduct;
-        $idAttribute = (int) $idAttribute;
-        $currentCode = (int) $currentCode;
-        $newCode = (int) $newCode;
-        if ($idProduct <= 0 || $newCode <= 0) {
-            return array('success' => false, 'message' => $this->l('Invalid item code repair request.'));
+        return 'SSBHESABFA_ITEM_SCAN_' . (int) $this->context->employee->id;
+    }
+
+    private function storeMismatchScan(array &$rows)
+    {
+        if (!$this->canAdminAction('Sync', 'edit')) {
+            return false;
         }
+        $candidates = array();
+        foreach ($rows as &$row) {
+            $id = bin2hex(random_bytes(16));
+            $row['scan_id'] = $id;
+            $candidates[$id] = array(
+                'id_product' => $row['id_product'], 'id_attribute' => $row['id_product_attribute'],
+                'mapping_id' => $row['mapping_id'], 'current' => $row['current_hesabfa_code'],
+                'proposed' => $row['proposed_hesabfa_code'], 'remote_id' => $row['remote_id'],
+                'can_apply' => $row['can_apply'],
+            );
+        }
+        unset($row);
+        return Configuration::updateValue($this->mismatchScanKey(), json_encode(array(
+            'expires' => time() + 900, 'candidates' => $candidates,
+        )));
+    }
+
+    private function getMismatchCandidate($id)
+    {
+        if (!$this->canAdminAction('Sync', 'edit') || !is_string($id) || !preg_match('/^[a-f0-9]{32}$/D', $id)) {
+            return false;
+        }
+        $scan = json_decode((string) Configuration::get($this->mismatchScanKey()), true);
+        return isset($scan['expires'], $scan['candidates'][$id]) && $scan['expires'] >= time()
+            ? $scan['candidates'][$id] : false;
+    }
+
+    protected function dismissHesabfaItemCodeMismatch($scanId)
+    {
+        $row = $this->getMismatchCandidate($scanId);
+        if (!$row) {
+            return array('success' => false, 'message' => $this->l('The scan result expired. Scan the items again.'));
+        }
+        $idProduct = $row['id_product'];
+        $idAttribute = $row['id_attribute'];
+        $currentCode = $row['current'];
+        $newCode = $row['proposed'];
 
         $key = $this->getItemCodeMismatchKey($idProduct, $idAttribute, $currentCode, $newCode);
         $keys = $this->getDismissedItemCodeMismatchKeys();
@@ -295,6 +333,7 @@ trait HesabfaAdminUiTrait
     protected function getItemCodeMismatchHtml()
     {
         $rows = $this->getHesabfaItemCodeMismatches();
+        $canAct = $this->storeMismatchScan($rows);
         $actionUrl = htmlspecialchars($_SERVER['REQUEST_URI'], ENT_QUOTES, 'UTF-8');
         $html = '<div class="ssb-card ssb-card-main"><div class="ssb-card-header"><div><h3><i class="icon-random"></i> ' . $this->l('Item code mismatches') . '</h3><p>' . $this->l('Review Hesabfa item code differences and apply only the mappings you approve.') . '</p></div></div><div class="ssb-card-body">';
         $html .= '<div class="table-responsive"><table class="table"><thead><tr><th>' . $this->l('PrestaShop code') . '</th><th>' . $this->l('Current Hesabfa code') . '</th><th>' . $this->l('Proposed Hesabfa code') . '</th><th>' . $this->l('PrestaShop product') . '</th><th>' . $this->l('Hesabfa item') . '</th><th>' . $this->l('Status') . '</th><th>' . $this->l('Actions') . '</th></tr></thead><tbody>';
@@ -314,18 +353,17 @@ trait HesabfaAdminUiTrait
                 $html .= '<td>' . htmlspecialchars($row['hesabfa_item_name'], ENT_QUOTES, 'UTF-8') . '</td>';
                 $html .= '<td><span class="label ' . $statusClass . '">' . htmlspecialchars($statusLabel, ENT_QUOTES, 'UTF-8') . '</span><br /><small>' . htmlspecialchars($row['note'], ENT_QUOTES, 'UTF-8') . '</small></td>';
                 $html .= '<td>';
+                if (!$canAct) {
+                    $html .= '</td></tr>';
+                    continue;
+                }
                 if ($row['can_apply']) {
                     $html .= '<form method="post" action="' . $actionUrl . '" class="ssb-inline-action-form" data-confirm="' . htmlspecialchars($this->l('Apply this Hesabfa item code mapping?'), ENT_QUOTES, 'UTF-8') . '">';
-                    $html .= '<input type="hidden" name="id_product" value="' . (int) $row['id_product'] . '" />';
-                    $html .= '<input type="hidden" name="id_product_attribute" value="' . (int) $row['id_product_attribute'] . '" />';
-                    $html .= '<input type="hidden" name="new_hesabfa_code" value="' . (int) $row['proposed_hesabfa_code'] . '" />';
+                    $html .= '<input type="hidden" name="scan_id" value="' . $row['scan_id'] . '" />';
                     $html .= '<button type="submit" name="submitSsbhesabfaApplyItemCodeMismatch" class="btn btn-warning btn-xs"><i class="icon-check"></i> ' . $this->l('Apply') . '</button></form>';
                 }
                 $html .= '<form method="post" action="' . $actionUrl . '" class="ssb-inline-action-form-last" data-confirm="' . htmlspecialchars($this->l('Dismiss this mismatch without changing the mapping?'), ENT_QUOTES, 'UTF-8') . '">';
-                $html .= '<input type="hidden" name="id_product" value="' . (int) $row['id_product'] . '" />';
-                $html .= '<input type="hidden" name="id_product_attribute" value="' . (int) $row['id_product_attribute'] . '" />';
-                $html .= '<input type="hidden" name="current_hesabfa_code" value="' . (int) $row['current_hesabfa_code'] . '" />';
-                $html .= '<input type="hidden" name="new_hesabfa_code" value="' . (int) $row['proposed_hesabfa_code'] . '" />';
+                $html .= '<input type="hidden" name="scan_id" value="' . $row['scan_id'] . '" />';
                 $html .= '<button type="submit" name="submitSsbhesabfaDismissItemCodeMismatch" class="btn btn-default btn-xs"><i class="icon-remove"></i> ' . $this->l('Dismiss') . '</button></form>';
                 $html .= '</td></tr>';
             }
@@ -396,6 +434,8 @@ trait HesabfaAdminUiTrait
             $rows[] = array(
                 'id_product' => $idProduct,
                 'id_product_attribute' => $idAttribute,
+                'mapping_id' => (int) $mapping['id_ssb_hesabfa'],
+                'remote_id' => isset($item->Id) ? (string) $item->Id : null,
                 'current_hesabfa_code' => $currentCode,
                 'proposed_hesabfa_code' => $proposedCode,
                 'product_name' => $productName,
@@ -408,31 +448,30 @@ trait HesabfaAdminUiTrait
         return $rows;
     }
 
-    protected function applyHesabfaItemCodeMismatch($idProduct, $idAttribute, $newCode)
+    protected function applyHesabfaItemCodeMismatch($scanId)
     {
-        $idProduct = (int) $idProduct;
-        $idAttribute = (int) $idAttribute;
-        $newCode = (int) $newCode;
-        if ($idProduct <= 0 || $newCode <= 0) {
-            return array('success' => false, 'message' => $this->l('Invalid item code repair request.'));
+        $row = $this->getMismatchCandidate($scanId);
+        if (!$row || !$row['can_apply']) {
+            return array('success' => false, 'message' => $this->l('The scan result expired. Scan the items again.'));
         }
-
-        $mapping = HesabfaMappingRepository::getProductMappingRow($idProduct, $idAttribute);
-        if (!is_array($mapping) || empty($mapping)) {
-            return array('success' => false, 'message' => $this->l('The PrestaShop item mapping was not found.'));
+        $idProduct = $row['id_product'];
+        $idAttribute = $row['id_attribute'];
+        $code = $row['proposed'];
+        $saved = $this->withProductSyncLock($idProduct, function () use ($row, $idProduct, $idAttribute, $code) {
+            $mapping = HesabfaMappingRepository::getProductMappingRow($idProduct, $idAttribute);
+            if (!$mapping || (int) $mapping['id_ssb_hesabfa'] !== $row['mapping_id']
+                || (int) $mapping['id_hesabfa'] !== $row['current']) {
+                return false;
+            }
+            if (!HesabfaProductMappingService::verifyBindings(new HesabfaApi(), array($code => array($idProduct, $idAttribute)), array($code => $row['remote_id']))) {
+                return false;
+            }
+            return HesabfaMappingRepository::claimProductMapping($idProduct, $idAttribute, $mapping, $code);
+        });
+        if (!$saved) {
+            return array('success' => false, 'message' => $this->l('Could not verify the scanned item and its current mapping. Scan the items again.'));
         }
-
-        $existing = HesabfaMappingRepository::getProductMappingByHesabfaCode($newCode);
-        if (is_array($existing) && !empty($existing) && (int) $existing['id_ssb_hesabfa'] !== (int) $mapping['id_ssb_hesabfa']) {
-            return array('success' => false, 'message' => $this->l('The proposed Hesabfa code is already mapped to another PrestaShop item.'));
-        }
-
-        $oldCode = (int) $mapping['id_hesabfa'];
-        if (!HesabfaMappingRepository::updateHesabfaCode((int) $mapping['id_ssb_hesabfa'], $newCode)) {
-            return array('success' => false, 'message' => $this->l('Could not update the item mapping.'));
-        }
-
-        self::addModuleLog('Hesabfa item code mapping was manually repaired. PrestaShop item: ' . (int) $idProduct . '-' . (int) $idAttribute . '. Old Hesabfa code: ' . (int) $oldCode . '. New Hesabfa code: ' . (int) $newCode, 'INFO', null, 'Product', (int) $idProduct . '-' . (int) $idAttribute);
+        self::addModuleLog('Verified item code mismatch repaired from ' . $row['current'] . ' to ' . $code . '.', 'INFO', null, 'Product', $idProduct . '-' . $idAttribute);
         return array('success' => true, 'message' => $this->l('Item code mapping updated successfully.'));
     }
 
@@ -1064,7 +1103,7 @@ trait HesabfaAdminUiTrait
                         'type' => 'text',
                         'label' => $this->l('Transaction number'),
                         'name' => 'SSBHESABFA_MANUAL_TRANSACTION_NUMBER',
-                        'desc' => $this->l('Use the gateway transaction number. For gateway contact methods, an empty value generates a stable reference from the invoice, method, date and amount.'),
+                        'desc' => $this->l('Required for bank payments. Use the original transaction number on every retry. For gateway contact methods, an empty value generates a reference from the invoice, method, date and amount.'),
                     ),
                     array(
                         'col' => 4,

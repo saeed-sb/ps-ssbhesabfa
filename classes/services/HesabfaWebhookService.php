@@ -9,6 +9,10 @@ if (!class_exists('HesabfaWebhookRetryableException', false)) {
 
 class HesabfaWebhookService
 {
+    const INGEST_PAGE_SIZE = 500;
+    const MAX_CHANGE_BYTES = 32768;
+    const MAX_RESPONSE_ITEMS = 10000;
+
     protected $handler;
 
     public function __construct($handler)
@@ -65,81 +69,118 @@ class HesabfaWebhookService
     public function run()
     {
         if (!HesabfaSecurity::isOperational()) { return array("success"=>false, "last_error"=>"Module unavailable or multi-shop unsupported."); }
-        $last = (int) Configuration::get('SSBHESABFA_LAST_LOG_CHECK_ID');
-        $result = $this->createResult($last);
+        if (!HesabfaWebhookChangeRepository::requestPull()) {
+            return $this->finalizeResult($this->failResult($this->createResult(0), 'Could not queue the Hesabfa notification.'));
+        }
+        return $this->runScheduled(80, true);
+    }
+
+    public function runScheduled($limit, $manual = false)
+    {
+        if (!HesabfaSecurity::isOperational()) { return array("success"=>false, "last_error"=>"Module unavailable or multi-shop unsupported."); }
+        $checkpoint = (int) Configuration::get('SSBHESABFA_LAST_LOG_CHECK_ID');
+        $result = $this->createResult($checkpoint);
+        if (!HesabfaWebhookChangeRepository::acquireProcessingLock()) {
+            $result['deferred_count'] = 1;
+            $result['last_error'] = 'Webhook processing is already running. Pending notifications will be checked by the scheduler.';
+            return $this->finalizeResult($result);
+        }
 
         try {
-            $changes = (new HesabfaApi())->settingGetChanges($last + 1);
-        } catch (Exception $e) {
-            $result['last_error'] = $e->getMessage();
-            Ssbhesabfa::addLegacyLog(
-                'Failed to check latest Hesabfa changes. ' . $result['last_error'],
-                2,
-                'WEBHOOK_GET_CHANGES_FAILED',
-                'Webhook',
-                null,
-                true
-            );
-
-            return $this->finalizeResult($result);
+            $result['api_success'] = true;
+            if (!HesabfaWebhookChangeRepository::journalAtCapacity()) {
+                $cursor = HesabfaWebhookChangeRepository::claimPull($manual);
+                if ($cursor !== null) {
+                    try {
+                        $result = $this->pullChanges(max($checkpoint, $cursor), $result);
+                    } catch (Throwable $error) {
+                        $result = $this->failResult($result, $error->getMessage());
+                        $result['api_success'] = false;
+                        Ssbhesabfa::addLegacyLog($result['last_error'], 3, 'WEBHOOK_GET_CHANGES_FAILED', 'Webhook', null, true);
+                    }
+                }
+            }
+            return $this->finalizeResult($this->processPendingChanges($result, $limit, true));
+        } finally {
+            HesabfaWebhookChangeRepository::releaseProcessingLock();
         }
+    }
 
-        if (!is_object($changes) || empty($changes->Success)) {
-            $errorMessage = is_object($changes) && isset($changes->ErrorMessage)
-                ? trim((string) $changes->ErrorMessage)
-                : 'Hesabfa returned an invalid GetChanges response.';
-            $errorCode = is_object($changes) && isset($changes->ErrorCode)
-                ? (string) $changes->ErrorCode
-                : 'WEBHOOK_GET_CHANGES_FAILED';
-            $result['last_error'] = $errorMessage;
-            Ssbhesabfa::addLegacyLog(
-                'Failed to check latest Hesabfa changes. ' . $errorMessage,
-                2,
-                $errorCode,
-                'Webhook',
-                null,
-                true
-            );
-
-            return $this->finalizeResult($result);
+    private function pullChanges($cursor, $result)
+    {
+        $response = (new HesabfaApi())->settingGetChanges($cursor + 1);
+        if (!is_object($response) || empty($response->Success) || !isset($response->Result)
+            || (!is_array($response->Result) && !is_object($response->Result))) {
+            $detail = is_object($response) && isset($response->ErrorMessage) && is_string($response->ErrorMessage)
+                ? substr($response->ErrorMessage, 0, 256) : 'Invalid response.';
+            throw new Exception('Could not fetch Hesabfa changes. ' . $detail);
         }
-
-        $result['api_success'] = true;
-        $receivedChanges = array();
-        if (isset($changes->Result)) {
-            if (is_array($changes->Result)) {
-                $receivedChanges = $changes->Result;
-            } elseif (is_object($changes->Result)) {
-                $receivedChanges = array($changes->Result);
+        $changes = is_array($response->Result) ? $response->Result : array($response->Result);
+        $result['received_count'] = count($changes);
+        if ($result['received_count'] > self::MAX_RESPONSE_ITEMS) {
+            throw new Exception('Hesabfa change list exceeds the maximum item count.');
+        }
+        // GetChanges exposes a start cursor. Consume only an ordered prefix and resume from
+        // its last durable ID on the next scheduler tick, independent of application retries.
+        $page = array_slice($changes, 0, self::INGEST_PAGE_SIZE);
+        $lastStored = $cursor;
+        foreach ($page as $change) {
+            if (!$this->validChange($change) || (int) $change->Id <= $lastStored) {
+                throw new Exception('Invalid or unordered Hesabfa change. The pull cursor was retained.');
+            }
+            $lastStored = (int) $change->Id;
+        }
+        // Verify the boundary before accepting a prefix; never skip an earlier change in a later position.
+        foreach (array_slice($changes, count($page)) as $change) {
+            if (!is_object($change) || !isset($change->Id) || !$this->validNumber($change->Id, 4294967295)
+                || (int) $change->Id <= $lastStored) {
+                throw new Exception('Invalid Hesabfa change order. The pull cursor was retained.');
             }
         }
-        $result['received_count'] = count($receivedChanges);
-
-        foreach ($receivedChanges as $change) {
-            if (HesabfaWebhookChangeRepository::save($change)) {
-                $result['stored_count']++;
-                continue;
+        foreach ($page as $change) {
+            if (!HesabfaWebhookChangeRepository::save($change)) {
+                throw new Exception('Could not journal a Hesabfa change. The pull cursor was retained.');
             }
-
-            $changeId = is_object($change) && isset($change->Id) ? (int) $change->Id : null;
-            $message = $changeId
-                ? 'Hesabfa change ' . $changeId . ' could not be stored in the webhook journal.'
-                : 'A Hesabfa change could not be stored in the webhook journal.';
-            $result = $this->failResult($result, $message, $changeId);
-            Ssbhesabfa::addLegacyLog(
-                $message . ' Checkpoint was not advanced.',
-                3,
-                'WEBHOOK_CHANGE_SAVE_FAILED',
-                'Webhook',
-                $changeId,
-                true
-            );
-
-            // Do not process later changes when the ordered journal has a gap.
-            return $this->finalizeResult($result);
+            $result['stored_count']++;
         }
+        if (!HesabfaWebhookChangeRepository::finishPull($lastStored, !empty($page))) {
+            throw new Exception('Could not persist the Hesabfa pull cursor.');
+        }
+        return $result;
+    }
 
-        return $this->finalizeResult($this->processPendingChanges($result, 80));
+    private function validNumber($value, $max)
+    {
+        return (is_int($value) || is_string($value)) && ctype_digit((string) $value)
+            && strlen((string) $value) <= 10 && (float) $value <= $max;
+    }
+
+    private function validChange($change)
+    {
+        if (!is_object($change) || !isset($change->Id, $change->ObjectType, $change->Action)
+            || !$this->validNumber($change->Id, 4294967295) || (int) $change->Id < 1
+            || !$this->validNumber($change->Action, 2147483647)
+            || !is_string($change->ObjectType) || $change->ObjectType === '' || strlen($change->ObjectType) > 64) {
+            return false;
+        }
+        if (isset($change->ObjectId) && ((!is_string($change->ObjectId) && !is_int($change->ObjectId))
+            || strlen((string) $change->ObjectId) > 64)) {
+            return false;
+        }
+        if (in_array($change->ObjectType, array('Product','Invoice','Contact'), true)
+            && (!isset($change->ObjectId) || !$this->validNumber($change->ObjectId, 4294967295) || (int) $change->ObjectId < 1)) {
+            return false;
+        }
+        foreach (array('Extra', 'Extra2') as $key) {
+            if (isset($change->$key) && !is_string($change->$key) && !is_int($change->$key)) {
+                return false;
+            }
+        }
+        if (isset($change->API) && !in_array($change->API, array(true, false, 1, 0, '1', '0'), true)) {
+            return false;
+        }
+        $json = json_encode($change);
+        return is_string($json) && strlen($json) <= self::MAX_CHANGE_BYTES;
     }
 
     public function processPendingOnly($limit = 200)
@@ -151,9 +192,9 @@ class HesabfaWebhookService
         return $this->finalizeResult($this->processPendingChanges($result, $limit));
     }
 
-    protected function processPendingChanges($result, $limit)
+    protected function processPendingChanges($result, $limit, $alreadyLocked = false)
     {
-        if (!HesabfaWebhookChangeRepository::acquireProcessingLock()) {
+        if (!$alreadyLocked && !HesabfaWebhookChangeRepository::acquireProcessingLock()) {
             return $result;
         }
 
@@ -249,7 +290,9 @@ class HesabfaWebhookService
                 }
             }
         } finally {
-            HesabfaWebhookChangeRepository::releaseProcessingLock();
+            if (!$alreadyLocked) {
+                HesabfaWebhookChangeRepository::releaseProcessingLock();
+            }
         }
 
         return $result;

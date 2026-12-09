@@ -2,6 +2,9 @@
 if (!defined('_PS_VERSION_')) { exit; }
 class HesabfaHttpClient
 {
+    const MAX_CHANGE_RESPONSE_BYTES = 4194304;
+    const MAX_CHANGE_JSON_TOKENS = 120000;
+
     public function post($method, array $data)
     {
         try {
@@ -31,7 +34,20 @@ class HesabfaHttpClient
         curl_setopt($ch, CURLOPT_URL, $url);
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'POST');
         curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
+        $boundedChanges = strcasecmp(ltrim($method, '/'), 'setting/GetChanges') === 0;
+        $body = '';
+        $tooLarge = false;
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        if ($boundedChanges) {
+            // Content-Length is optional and untrusted. Enforce the limit while receiving bytes.
+            curl_setopt($ch, CURLOPT_WRITEFUNCTION, function ($handle, $chunk) use (&$body, &$tooLarge) {
+                if (!$this->appendChangeChunk($body, $chunk)) {
+                    $tooLarge = true;
+                    return 0;
+                }
+                return strlen($chunk);
+            });
+        }
         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
         curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
@@ -44,6 +60,13 @@ class HesabfaHttpClient
         curl_close($ch);
         $durationMs = (int) round((microtime(true) - $start) * 1000);
 
+        if ($boundedChanges) {
+            if ($tooLarge || !$this->withinChangeJsonBudget($body)) {
+                return HesabfaApiResponse::normalize((object) array('Success'=>false,
+                    'ErrorCode'=>'CHANGE_RESPONSE_LIMIT', 'ErrorMessage'=>'Hesabfa change response exceeded its limits.'), $method, $httpCode);
+            }
+            $result = $curlErrorNo ? null : $body;
+        }
         if ($curlErrorNo) {
             return HesabfaApiResponse::normalize((object) array('Success'=>false,'ErrorCode'=>'CURL_'.$curlErrorNo,'ErrorMessage'=>$curlError), $method, $httpCode, $result);
         }
@@ -84,6 +107,40 @@ class HesabfaHttpClient
             if ($httpCode === 429 && !isset($decoded->RetryAfter)) $decoded->RetryAfter = 60;
         }
         return HesabfaApiResponse::normalize($decoded, $method, $httpCode, $result);
+    }
+
+    protected function appendChangeChunk(&$body, $chunk)
+    {
+        if (strlen($chunk) > self::MAX_CHANGE_RESPONSE_BYTES - strlen($body)) {
+            return false;
+        }
+        $body .= $chunk;
+        return true;
+    }
+
+    // Limit decoded object/array growth as well as wire bytes before debug logging or JSON decoding.
+    protected function withinChangeJsonBudget($json)
+    {
+        $tokens = 0;
+        $quoted = false;
+        $length = strlen($json);
+        for ($i = 0; $i < $length; $i++) {
+            $char = $json[$i];
+            if ($quoted) {
+                if ($char === '\\') {
+                    $i++;
+                } elseif ($char === '"') {
+                    $quoted = false;
+                }
+            } elseif ($char === '"') {
+                $quoted = true;
+            } elseif ($char === ',' || $char === '[' || $char === '{' || $char === ':') {
+                if (++$tokens > self::MAX_CHANGE_JSON_TOKENS) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private function extractHesabfaCodeFromResponse($rawResponse)

@@ -1269,7 +1269,11 @@ trait HesabfaPaymentTrait
         $paymentConfigName = trim((string) Tools::getValue('SSBHESABFA_MANUAL_PAYMENT_METHOD'));
         $invoiceNumber = (int) Tools::getValue('SSBHESABFA_MANUAL_INVOICE_NUMBER');
         $manualPaidAmount = $this->normalizeManualAmount(Tools::getValue('SSBHESABFA_MANUAL_GATEWAY_PAID_AMOUNT'));
-        $transactionNumber = trim((string) Tools::getValue('SSBHESABFA_MANUAL_TRANSACTION_NUMBER'));
+        $referenceInput = Tools::getValue('SSBHESABFA_MANUAL_TRANSACTION_NUMBER', '');
+        if (!is_string($referenceInput)) {
+            return array('success' => false, 'message' => $this->l('Please enter a valid transaction number.'));
+        }
+        $transactionNumber = trim($referenceInput);
         $orderReference = trim((string) Tools::getValue('SSBHESABFA_MANUAL_ORDER_REFERENCE'));
         $paymentDate = trim((string) Tools::getValue('SSBHESABFA_MANUAL_PAYMENT_DATE', date('Y-m-d')));
 
@@ -1302,16 +1306,22 @@ trait HesabfaPaymentTrait
         }
 
         $receivable = $this->usesManualGatewayContact($paymentConfigName);
-        if ($receivable && $transactionNumber === '') {
+        if ($transactionNumber === '') {
+            if (!$receivable) {
+                return array(
+                    'success' => false,
+                    'message' => $this->l('A transaction number is required for a bank payment. Use the same number when retrying.'),
+                );
+            }
             // A double submission without a gateway reference is still one payment.
             $transactionNumber = 'Manual-' . $invoiceNumber . '-' . substr(hash('sha256',
                 $paymentConfigName . ':' . $paymentDate . ':' . sprintf('%.8F', $manualPaidAmount)), 0, 20);
         }
-        $manualOperationKey = $this->buildOperationKey('manual_invoice_payment', array($invoiceNumber, $paymentConfigName, $transactionNumber));
-        $manualOperation = $transactionNumber === '' ? false : $this->getOperationByKey($manualOperationKey);
+        $manualPaymentOperationKey = $this->buildOperationKey('manual_invoice_payment', array($invoiceNumber, $paymentConfigName, $transactionNumber));
+        $manualOperation = $this->getOperationByKey($manualPaymentOperationKey);
         if ($receivable || !empty($manualOperation['payment_plan'])) {
             return $this->processManualReceivablePayment($paymentConfigName, $invoiceNumber,
-                $manualPaidAmount, $transactionNumber, $paymentDate, $manualOperationKey, $manualOperation);
+                $manualPaidAmount, $transactionNumber, $paymentDate, $manualPaymentOperationKey, $manualOperation);
         }
 
         if (Configuration::get($paymentConfigName . '_FEE_TYPE') !== 'percent') {
@@ -1340,10 +1350,6 @@ trait HesabfaPaymentTrait
             );
         }
 
-        if ($transactionNumber === '') {
-            $transactionNumber = 'Manual-' . $invoiceNumber . '-' . date('YmdHis');
-        }
-
         $description = $this->renderTemplateText(Configuration::get('SSBHESABFA_MANUAL_PAYMENT_DESCRIPTION_TEMPLATE'), array(
             'order_reference' => $orderReference,
             'invoice_number' => (int) $invoiceNumber,
@@ -1351,7 +1357,6 @@ trait HesabfaPaymentTrait
         ));
 
         $hesabfa = new HesabfaApi();
-        $manualPaymentOperationKey = $this->buildOperationKey('manual_invoice_payment', array($invoiceNumber, $paymentConfigName, $transactionNumber));
         $completedPayment = $this->getCompletedOperation($manualPaymentOperationKey);
         $paymentAlreadyRegistered = false;
         if ($completedPayment) {

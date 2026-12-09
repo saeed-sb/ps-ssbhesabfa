@@ -470,13 +470,25 @@ trait HesabfaCoreSupportTrait
         return array();
     }
 
+    /** Encode untrusted text at the final HTML boundary, including on legacy PrestaShop. */
+    private function escapeAdminAlertText($value)
+    {
+        $text = is_scalar($value) ? (string) $value : '';
+        if (strlen($text) > 4096) {
+            $text = substr($text, 0, 4096) . '…';
+        }
+
+        return htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
     protected function displayHesabfaInformation($message)
     {
+        $message = $this->escapeAdminAlertText($message);
         if (method_exists($this, 'displayInformation')) {
             return $this->displayInformation($message);
         }
 
-        return '<div class="alert alert-info">' . Tools::safeOutput($message) . '</div>';
+        return '<div class="alert alert-info">' . $message . '</div>';
     }
 
     protected function renderHesabfaWebhookResult($result)
@@ -493,7 +505,7 @@ trait HesabfaCoreSupportTrait
         $remaining = isset($result['remaining_count']) ? (int) $result['remaining_count'] : 0;
         $checkpoint = isset($result['last_checkpoint']) ? (int) $result['last_checkpoint'] : 0;
         $failedChangeId = isset($result['failed_change_id']) ? (int) $result['failed_change_id'] : 0;
-        $lastError = isset($result['last_error']) ? trim(strip_tags((string) $result['last_error'])) : '';
+        $lastError = isset($result['last_error']) ? $this->escapeAdminAlertText($result['last_error']) : '';
         if ($lastError === '') {
             $lastError = $this->l('Unknown Hesabfa sync error.');
         }
@@ -580,7 +592,11 @@ trait HesabfaCoreSupportTrait
                 if ($connection->Success) {
                     $output .= $this->displayConfirmation($this->l('API Setting updated. Test Successfully'));
                 } else {
-                    $output .= $this->displayError($this->l('Connecting to Hesabfa fail.') .' '. $this->l('Error Code: ') . $connection->ErrorCode .'. '. $this->l('Error Message: ') . $connection->ErrorMessage);
+                    $output .= $this->displayError(
+                        $this->l('Connecting to Hesabfa fail.') . ' ' . $this->l('Error Code: ')
+                        . $this->escapeAdminAlertText($connection->ErrorCode) . '. ' . $this->l('Error Message: ')
+                        . $this->escapeAdminAlertText($connection->ErrorMessage)
+                    );
                 }
             } else {
                 $output .= $this->displayError($this->l('Connecting to Hesabfa fail. Please check your Internet connection.'));
@@ -593,16 +609,16 @@ trait HesabfaCoreSupportTrait
                     $output .= $this->displayError($this->l('Payment settings could not be saved. Review the values and try again.'));
                 }
             } catch (InvalidArgumentException $e) {
-                $output .= $this->displayError($e->getMessage());
+                $output .= $this->displayError($this->escapeAdminAlertText($e->getMessage()));
             }
         } elseif (((bool)Tools::isSubmit('submitSsbhesabfaModuleManualGatewayPayment')) == true) {
             if (Configuration::get('SSBHESABFA_LIVE_MODE')) {
                 $manualPaymentResult = $this->processManualGatewayPayment();
 
                 if ($manualPaymentResult['success']) {
-                    $output .= $this->displayConfirmation($manualPaymentResult['message']);
+                    $output .= $this->displayConfirmation($this->escapeAdminAlertText($manualPaymentResult['message']));
                 } else {
-                    $output .= $this->displayError($manualPaymentResult['message']);
+                    $output .= $this->displayError($this->escapeAdminAlertText($manualPaymentResult['message']));
                 }
             } else {
                 $output .= $this->displayWarning($this->l('The API Connection must be connected before registering manual gateway payments.'));
@@ -627,7 +643,7 @@ trait HesabfaCoreSupportTrait
                     $output .= $this->displayError($this->l('Invoice settings could not be saved completely. Review the values and save again.'));
                 }
             } catch (InvalidArgumentException $e) {
-                $output .= $this->displayError($e->getMessage());
+                $output .= $this->displayError($this->escapeAdminAlertText($e->getMessage()));
             } catch (RuntimeException $e) {
                 $output .= $this->displayError($this->l('Invoice settings could not be saved completely. Review the values and save again.'));
             }
@@ -639,7 +655,7 @@ trait HesabfaCoreSupportTrait
                     $output .= $this->displayError($this->l('Carrier accounting settings could not be saved completely. Review the values and save again.'));
                 }
             } catch (InvalidArgumentException $e) {
-                $output .= $this->displayError($e->getMessage());
+                $output .= $this->displayError($this->escapeAdminAlertText($e->getMessage()));
             } catch (RuntimeException $e) {
                 $output .= $this->displayError($this->l('Carrier accounting settings could not be saved completely. Review the values and save again.'));
             }
@@ -649,7 +665,7 @@ trait HesabfaCoreSupportTrait
                 if ($exportProducts) {
                     $output .= $this->displayConfirmation($this->l('Products exported to Hesabfa successfully.'));
                 } else {
-                    $output .= $this->displayError($exportProducts);
+                    $output .= $this->displayError($this->escapeAdminAlertText($exportProducts));
                 }
             } else {
                 $output .= $this->displayWarning($this->l('The API Connection must be connected before export Products.'));
@@ -660,7 +676,7 @@ trait HesabfaCoreSupportTrait
                 if ($setOpeningQuantity) {
                     $output .= $this->displayConfirmation($this->l('Products Opening Quantity exported to Hesabfa successfully.'));
                 } else {
-                    $output .= $this->displayError($setOpeningQuantity);
+                    $output .= $this->displayError($this->escapeAdminAlertText($setOpeningQuantity));
                 }
             } else {
                 $output .= $this->displayWarning($this->l('The API Connection must be connected before export Products.'));
@@ -671,7 +687,7 @@ trait HesabfaCoreSupportTrait
                 if ($exportCustomer) {
                     $output .= $this->displayConfirmation($this->l('Customers exported to Hesabfa successfully.'));
                 } else {
-                    $output .= $this->displayError($exportCustomer);
+                    $output .= $this->displayError($this->escapeAdminAlertText($exportCustomer));
                 }
             } else {
                 $output .= $this->displayWarning($this->l('The API Connection must be connected before export Customers.'));
@@ -688,9 +704,9 @@ trait HesabfaCoreSupportTrait
                     if (is_array($orders_id) && empty($orders_id)) {
                         $output .= $this->displayConfirmation($this->l('No orders synced.'));
                     } elseif (is_array($orders_id) && !empty($orders_id)) {
-                        $output .= $this->displayConfirmation($this->l('Orders synced with Hesabfa successfully. Orders ID: ') . implode(' - ', $orders_id));
+                        $output .= $this->displayConfirmation($this->l('Orders synced with Hesabfa successfully. Orders ID: ') . $this->escapeAdminAlertText(implode(' - ', $orders_id)));
                     } elseif ($orders_id != false) {
-                        $output .= $this->displayError($orders_id);
+                        $output .= $this->displayError($this->escapeAdminAlertText($orders_id));
                     }
                 }
             } else {
@@ -713,26 +729,21 @@ trait HesabfaCoreSupportTrait
             }
         } elseif (((bool)Tools::isSubmit('submitSsbhesabfaApplyItemCodeMismatch')) == true) {
             if (Configuration::get('SSBHESABFA_LIVE_MODE')) {
-                $applyResult = $this->applyHesabfaItemCodeMismatch((int) Tools::getValue('id_product'), (int) Tools::getValue('id_product_attribute'), (int) Tools::getValue('new_hesabfa_code'));
+                $applyResult = $this->applyHesabfaItemCodeMismatch(Tools::getValue('scan_id'));
                 if ($applyResult['success']) {
-                    $output .= $this->displayConfirmation($applyResult['message']);
+                    $output .= $this->displayConfirmation($this->escapeAdminAlertText($applyResult['message']));
                 } else {
-                    $output .= $this->displayError($applyResult['message']);
+                    $output .= $this->displayError($this->escapeAdminAlertText($applyResult['message']));
                 }
             } else {
                 $output .= $this->displayWarning($this->l('The API Connection must be connected before applying item code changes.'));
             }
         } elseif (((bool)Tools::isSubmit('submitSsbhesabfaDismissItemCodeMismatch')) == true) {
-            $dismissResult = $this->dismissHesabfaItemCodeMismatch(
-                (int) Tools::getValue('id_product'),
-                (int) Tools::getValue('id_product_attribute'),
-                (int) Tools::getValue('current_hesabfa_code'),
-                (int) Tools::getValue('new_hesabfa_code')
-            );
+            $dismissResult = $this->dismissHesabfaItemCodeMismatch(Tools::getValue('scan_id'));
             if ($dismissResult['success']) {
-                $output .= $this->displayConfirmation($dismissResult['message']);
+                $output .= $this->displayConfirmation($this->escapeAdminAlertText($dismissResult['message']));
             } else {
-                $output .= $this->displayError($dismissResult['message']);
+                $output .= $this->displayError($this->escapeAdminAlertText($dismissResult['message']));
             }
         } elseif (((bool)Tools::isSubmit('submitSsbhesabfaRequeueJob')) == true) {
             $idJob=(int)Tools::getValue('id_ssb_hesabfa_job');
@@ -749,9 +760,9 @@ trait HesabfaCoreSupportTrait
             $idJob = (int) Tools::getValue('id_ssb_hesabfa_job');
             $jobResult = $this->processSingleHesabfaJob($idJob);
             if ($jobResult['success']) {
-                $output .= $this->displayConfirmation($jobResult['message']);
+                $output .= $this->displayConfirmation($this->escapeAdminAlertText($jobResult['message']));
             } else {
-                $output .= $this->displayError($jobResult['message']);
+                $output .= $this->displayError($this->escapeAdminAlertText($jobResult['message']));
             }
         } elseif (((bool)Tools::isSubmit('submitSsbhesabfaRunPendingJobs')) == true) {
             $processed = $this->processPendingHesabfaJobs(20);
@@ -771,9 +782,9 @@ trait HesabfaCoreSupportTrait
             $idRequest = (int) Tools::getValue('id_ssb_hesabfa_api_request');
             $apiRequestResult = $this->processSingleInternalApiRequest($idRequest);
             if (!empty($apiRequestResult['success'])) {
-                $output .= $this->displayConfirmation($apiRequestResult['message']);
+                $output .= $this->displayConfirmation($this->escapeAdminAlertText($apiRequestResult['message']));
             } else {
-                $output .= $this->displayError($apiRequestResult['message']);
+                $output .= $this->displayError($this->escapeAdminAlertText($apiRequestResult['message']));
             }
         } elseif (((bool)Tools::isSubmit('submitSsbhesabfaRunPendingInternalApiRequests')) == true) {
             $processed = $this->processPendingInternalApiRequests(20);

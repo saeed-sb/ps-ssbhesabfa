@@ -193,7 +193,7 @@ class Ssbhesabfa extends Module
     {
         $this->name = 'ssbhesabfa';
         $this->tab = 'billing_invoicing';
-        $this->version = '2.3.61';
+        $this->version = '2.3.62';
         $this->author = 'Saeed Sattar Beglou';
         $this->need_instance = 0;
 
@@ -468,7 +468,7 @@ class Ssbhesabfa extends Module
 
     public function hookDisplayAdminProductsExtra($params)
     {
-        if (!HesabfaSecurity::isOperational()) { return false; }
+        if (!HesabfaSecurity::isOperational() || !$this->canAdminAction('Sync', 'edit')) { return false; }
         $code = $this->getItemCodeByProductId($params['id_product'], 0);
         $this->context->smarty->assign(array(
             'hesabfa_item_code' => $code,

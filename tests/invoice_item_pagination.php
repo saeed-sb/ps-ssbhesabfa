@@ -97,6 +97,8 @@ $codes = seed(2);
 $result = $api->itemGetItemsByCodes(array('000001', '000001', ' ', '000002', '999999'));
 check($result->Success && count($result->Result->List) === 2, 'Duplicates, blanks or missing codes broke lookup');
 check($result->Result->List[0]->Code === '000001', 'Leading zeros were lost');
+$mapped = $api->itemGetItemsByCodes(array(1, 2), true);
+check($mapped->Success && count($mapped->Result->List) === 2 && $mapped->Result->List[0]->Code === '000001', 'Numeric mapping lookup lost padded codes');
 $handler = new InvoiceHandler();
 check((new InvoiceServiceProbe($handler))->applyInvoice(array_merge($codes, array('999999'))), 'A genuinely deleted item blocked valid items');
 check(count($handler->codes) === 2 && count(Ssbhesabfa::$logs) === 1 && Ssbhesabfa::$logs[0][2] === 'WEBHOOK_INVOICE_ITEMS_MISSING', 'Actual missing items were not logged');

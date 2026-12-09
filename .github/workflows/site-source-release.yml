@@ -16,7 +16,7 @@ concurrency:
 
 env:
   MODULE_NAME: ssbhesabfa
-  RELEASE_VERSION: 2.3.61
+  RELEASE_VERSION: 2.3.62
   EXPECTED_REPOSITORY: saeed-sb/ps-ssbhesabfa
 
 jobs:
@@ -35,12 +35,34 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
+          extensions: pdo_mysql
           coverage: none
           tools: none
       - name: Validate source and run approved local tests
         env:
           RELEASE_PHP: ${{ matrix.php }}
         run: python3 .github/scripts/site-source-release.py validate
+      - name: Check HTTP endpoints and concurrent database operations
+        if: matrix.php == '8.2'
+        env:
+          SSBH_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=13306;dbname=codex_ssbh_security_ci;charset=utf8mb4
+          SSBH_TEST_MYSQL_USER: fixture
+          SSBH_TEST_MYSQL_PASSWORD: local-ci-fixture
+        run: |
+          set -eu
+          python3 tests/security_http_endpoints.py
+          docker run --detach --rm --name ssbh-mysql --publish 127.0.0.1:13306:3306 \
+            -e MYSQL_RANDOM_ROOT_PASSWORD=yes -e MYSQL_DATABASE=codex_ssbh_security_ci \
+            -e MYSQL_USER="$SSBH_TEST_MYSQL_USER" -e MYSQL_PASSWORD="$SSBH_TEST_MYSQL_PASSWORD" mysql:8.0.40
+          trap 'docker stop ssbh-mysql >/dev/null || true' EXIT
+          for attempt in $(seq 1 60); do
+            if docker exec ssbh-mysql mysql --protocol=tcp -h 127.0.0.1 -u"$SSBH_TEST_MYSQL_USER" \
+              -p"$SSBH_TEST_MYSQL_PASSWORD" codex_ssbh_security_ci -e 'SELECT 1' >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          php tests/security_concurrency_mysql.php
       - uses: actions/upload-artifact@v4
         with:
           name: site-source-validation-${{ matrix.php }}

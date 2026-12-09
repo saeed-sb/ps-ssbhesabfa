@@ -26,6 +26,11 @@ use Validate;
  */
 class HesabfaTools
 {
+    private const PROCESSABLE_JOB_TYPES = [
+        'sync_product', 'sync_customer', 'sync_customer_address',
+        'set_order', 'set_order_payment', 'sync_shipment_carrier', 'sync_shipment_margin',
+    ];
+
     #[PsMcpTool(
         name: 'hesabfa_get_status',
         title: 'Get Hesabfa status',
@@ -277,8 +282,8 @@ class HesabfaTools
     #[PsMcpTool(
         name: 'hesabfa_process_job',
         title: 'Process Hesabfa job',
-        description: 'Execute one eligible pending or retry-wait Hesabfa job immediately. This can create or update records in Hesabfa and updates the local queue status.',
-        annotations: new PsMcpToolAnnotations(title: 'Process Hesabfa job', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true),
+        description: 'Execute an eligible product, customer, address, order, payment or shipment synchronization job. This changes local and remote records and may post financial transactions. Deletion jobs are excluded.',
+        annotations: new PsMcpToolAnnotations(title: 'Process Hesabfa job', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true),
         meta: ['category' => 'hesabfa_queue']
     )]
     #[PsMcpSchema(
@@ -293,7 +298,7 @@ class HesabfaTools
         try {
             $module = $this->getModule();
             $this->assertPositiveId($jobId, 'jobId');
-            $result = (new HesabfaQueueService($module))->processSingle($jobId);
+            $result = (new HesabfaQueueService($module))->processSingle($jobId, self::PROCESSABLE_JOB_TYPES);
             $row = HesabfaJobRepository::getById($jobId);
 
             return [

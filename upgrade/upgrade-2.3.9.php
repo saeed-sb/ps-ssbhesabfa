@@ -383,6 +383,12 @@ function upgrade_module_2_3_9($module)
         }
     }
 
+    // Classify attempted writes before the backfill can manufacture a hash or timestamp.
+    require_once dirname(__DIR__) . '/classes/HesabfaLegacyQueueMigration.php';
+    if (!HesabfaLegacyQueueMigration::run()) {
+        return false;
+    }
+
     if (!ssbhesabfaUpgrade239BackfillQueueMetadata($tables['job'], 'id_ssb_hesabfa_job')
         || !ssbhesabfaUpgrade239BackfillQueueMetadata($tables['api'], 'id_ssb_hesabfa_api_request')) {
         return false;
@@ -392,13 +398,6 @@ function upgrade_module_2_3_9($module)
         'UPDATE `' . bqSQL($tables['api']) . '` SET `last_response` = `response` '
         . 'WHERE (`last_response` IS NULL OR `last_response` = "") '
         . 'AND `response` IS NOT NULL AND `response` <> ""'
-    )) {
-        return false;
-    }
-    if (!$db->execute(
-        'UPDATE `' . bqSQL($tables['job']) . '` SET `status` = "retry_wait" WHERE `status` = "failed"'
-    ) || !$db->execute(
-        'UPDATE `' . bqSQL($tables['api']) . '` SET `status` = "retry_wait" WHERE `status` = "failed"'
     )) {
         return false;
     }

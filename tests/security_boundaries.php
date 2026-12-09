@@ -162,5 +162,41 @@ SymfonyContainerFixture::$instance = null;
 Tools::$values['token'] = 'csrf-AdminSsbHesabfaManualPayment';
 check($probe->authorize(), 'Legacy installations without a native token service were rejected');
 Tools::$values['token'] = 'wrong'; check(!$probe->authorize(), 'Invalid legacy token was accepted');
+// Capture exactly the HTML passed to PrestaShop before any template or database work.
+class CapturedAdminAlert extends RuntimeException {}
+class AdminAlertProbe extends AdminProbe
+{
+    public $detail;
+    protected function authorizeAdminRequest() { return true; }
+    protected function getBankFormStyle() { return ''; }
+    protected function setConfigFormsValues($form = null) { return true; }
+    public function setChangeHook() { return (object) array('Success' => false, 'ErrorCode' => '<code>', 'ErrorMessage' => $this->detail); }
+    protected function processManualGatewayPayment() { return array('success' => false, 'message' => $this->detail); }
+    public function displayError($text) { throw new CapturedAdminAlert($text); }
+    public function displayWarning($text) { return $text; }
+    public function webhookAlert($result) { return $this->renderHesabfaWebhookResult($result); }
+}
+
+$alert = new AdminAlertProbe();
+$alert->detail = 'مرجع <item> & "quoted"';
+$encoded = 'مرجع &lt;item&gt; &amp; &quot;quoted&quot;';
+$partial = $alert->webhookAlert(array('api_success' => true, 'failed_count' => 1, 'last_error' => $alert->detail));
+check(strpos($partial, $encoded) !== false, 'Webhook warning did not display the literal text');
+$long = $alert->webhookAlert(array('api_success' => true, 'failed_count' => 1, 'last_error' => str_repeat('a', 20000)));
+check(strlen($long) < 4500 && strpos($long, '…') !== false, 'Provider alert did not bound long text');
+if (extension_loaded('curl')) {
+    foreach (array('submitSsbhesabfaModuleConfig', 'submitSsbhesabfaModuleManualGatewayPayment') as $action) {
+        Tools::$values = array($action => 1);
+        try {
+            $alert->getContent();
+            throw new RuntimeException('Expected an alert for ' . $action);
+        } catch (CapturedAdminAlert $e) {
+            check(strpos($e->getMessage(), $encoded) !== false, 'Unencoded provider message for ' . $action);
+            if ($action === 'submitSsbhesabfaModuleConfig') {
+                check(strpos($e->getMessage(), '&lt;code&gt;') !== false, 'Unencoded provider error code');
+            }
+        }
+    }
+}
 echo "PASS: admin ACL/CSRF, blank secrets, strict webhook authentication/size, cron header, lifecycle/tenancy, log redaction, nested/persisted request IDs\n";
 
