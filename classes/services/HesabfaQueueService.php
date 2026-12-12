@@ -239,6 +239,8 @@ class HesabfaQueueService
                 );
             case 'set_order_payment':
                 return $this->module->setOrderPayment((int) $payload['id_order']);
+            case 'sync_product_category':
+                return $this->module->syncProductCategory((int) $payload['id_product']);
             case 'sync_product':
                 return $this->module->setItems(array((int) $payload['id_product']));
             case 'sync_customer':

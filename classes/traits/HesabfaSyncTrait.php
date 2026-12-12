@@ -604,10 +604,55 @@ trait HesabfaSyncTrait
         }
     }
 
+    public function syncProductCategory($idProduct)
+    {
+        require_once __DIR__ . '/../services/HesabfaCategorySyncService.php';
+        $locks = $this->acquireProductSyncLocks(array((int) $idProduct));
+        if ($locks === false) { return false; }
+        try {
+            return (new HesabfaCategorySyncService($this))->syncProduct((int) $idProduct);
+        } finally {
+            $this->releaseProductSyncLocks($locks);
+        }
+    }
+
+    private function handleCategoryPathHook($params, $operation)
+    {
+        if (!HesabfaSecurity::isOperational() || !$this->isHesabfaSyncEnabled()
+            || !$this->isHesabfaApiConfigured()) { return true; }
+        $category = isset($params['object']) ? $params['object'] : null;
+        if (!is_object($category) || (int) $category->id <= 0) { return true; }
+        require_once __DIR__ . '/../services/HesabfaCategorySyncService.php';
+        try {
+            return (new HesabfaCategorySyncService($this))->$operation((int) $category->id);
+        } catch (Exception $e) {
+            self::addLegacyLog(
+                'Could not queue category path synchronization. ' . $e->getMessage(),
+                3, 'CATEGORY_SYNC_QUEUE_FAILED', 'Category', (int) $category->id, true
+            );
+            return false;
+        }
+    }
+
+    public function hookActionObjectCategoryUpdateBefore($params)
+    {
+        return $this->handleCategoryPathHook($params, 'rememberCategory');
+    }
+
+    public function hookActionObjectCategoryUpdateAfter($params)
+    {
+        return $this->handleCategoryPathHook($params, 'queueChangedCategory');
+    }
+
+    public function hookActionObjectCategoryDeleteBefore($params)
+    {
+        return $this->handleCategoryPathHook($params, 'queueCategory');
+    }
+
     public function getCategoryPathForExport($id_category)
     {
-        $context = Context::getContext();
-        $id_lang = (int) $context->language->id;
+        // The accounting category must not depend on the admin or cron context language.
+        $id_lang = (int) Configuration::get('PS_LANG_DEFAULT');
     
         $category = new Category((int) $id_category, $id_lang);
         $parents = $category->getParentsCategories($id_lang);

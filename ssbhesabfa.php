@@ -258,6 +258,9 @@ class Ssbhesabfa extends Module
             $this->registerHook('actionObjectAddressAddAfter') &&
             $this->registerHook('actionObjectAddressUpdateAfter') &&
 
+            $this->registerHook('actionObjectCategoryUpdateBefore') &&
+            $this->registerHook('actionObjectCategoryUpdateAfter') &&
+            $this->registerHook('actionObjectCategoryDeleteBefore') &&
             $this->registerHook('actionProductAdd') &&
             $this->registerHook('actionProductUpdate') &&
             $this->registerHook('actionProductDelete') &&
