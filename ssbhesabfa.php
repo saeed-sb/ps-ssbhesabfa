@@ -193,7 +193,7 @@ class Ssbhesabfa extends Module
     {
         $this->name = 'ssbhesabfa';
         $this->tab = 'billing_invoicing';
-        $this->version = '2.3.61';
+        $this->version = '2.3.61.1';
         $this->author = 'Saeed Sattar Beglou';
         $this->need_instance = 0;
 
@@ -258,6 +258,9 @@ class Ssbhesabfa extends Module
             $this->registerHook('actionObjectAddressAddAfter') &&
             $this->registerHook('actionObjectAddressUpdateAfter') &&
 
+            $this->registerHook('actionObjectCategoryUpdateBefore') &&
+            $this->registerHook('actionObjectCategoryUpdateAfter') &&
+            $this->registerHook('actionObjectCategoryDeleteBefore') &&
             $this->registerHook('actionProductAdd') &&
             $this->registerHook('actionProductUpdate') &&
             $this->registerHook('actionProductDelete') &&

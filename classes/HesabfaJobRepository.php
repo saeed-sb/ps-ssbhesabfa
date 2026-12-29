@@ -37,7 +37,7 @@ class HesabfaJobRepository
             return false;
         }
 
-        if (in_array($jobType, array('sync_product', 'sync_customer', 'sync_customer_address'), true)) {
+        if (in_array($jobType, array('sync_product', 'sync_product_category', 'sync_customer', 'sync_customer_address'), true)) {
             $existing = self::findMergeable($jobType, $objectType, $objectId);
             if ($existing) {
                 $old = json_decode($existing['payload'], true);
